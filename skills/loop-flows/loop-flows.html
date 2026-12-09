@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flows</title>
+<style>
+  :root {
+    --bg: #f3f4f8; --panel: #fff; --line: #dfe3ea; --text: #1a2233; --soft: #5d6778;
+    --agent: #2f6fdb; --human: #b25a00; --done: #1f9d5b; --loop: #7a55c7; --bad: #d1453b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1117; --panel: #171b24; --line: #2a303c; --text: #e6e9ef; --soft: #97a1b3;
+      --agent: #6ea8ff; --human: #ffa94d; --done: #3fcf8e; --loop: #b197fc; --bad: #ff7b72;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 16px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p.lead { color: var(--soft); margin: 0 0 22px; }
+  h2 { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--soft); margin: 26px 0 8px; display: flex; gap: 10px; align-items: baseline; }
+  h2 small { text-transform: none; letter-spacing: 0; font-weight: 400; overflow-wrap: anywhere; }
+  .flow { display: flex; align-items: center; gap: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 8px; color: inherit; text-decoration: none; }
+  a.flow:hover { border-color: var(--agent); }
+  .flow .what { flex: 1; min-width: 0; }
+  .flow b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .flow .file { color: var(--soft); font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+  .flow .session { display: block; margin-top: 3px; font-size: 13px; color: var(--soft); }
+  .flow .session::before { content: "◦ "; }
+  .flow .session.open { color: var(--text); }
+  .flow .session.open::before { content: "● "; color: var(--done); font-size: 10px; vertical-align: 1px; }
+  .chip { flex: none; border-radius: 12px; padding: 3px 10px; font-size: 12.5px; border: 1px solid var(--line); color: var(--soft); white-space: nowrap; }
+  .chip.waiting { background: var(--human); border-color: var(--human); color: #fff; font-weight: 600; }
+  .chip.running { border-color: var(--agent); color: var(--agent); }
+  .chip.drawing { border-color: var(--loop); color: var(--loop); }
+  .chip.ready, .chip.ended { border-color: var(--done); color: var(--done); }
+  .chip.stopped, .chip.missing { border-color: var(--bad); color: var(--bad); }
+  .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--done); }
+  .dot.off { background: transparent; border: 1px solid var(--line); }
+  button.forget { flex: none; background: none; border: 0; color: var(--soft); font-size: 18px; line-height: 1; cursor: pointer; padding: 4px 6px; border-radius: 6px; }
+  button.forget:hover { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
+  #none { color: var(--soft); background: var(--panel); border: 1px dashed var(--line); border-radius: 10px; padding: 22px; }
+  code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  @media (max-width: 560px) { .flow { flex-wrap: wrap; } .flow .what { flex-basis: 100%; order: -1; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Flows</h1>
+  <p class="lead">Every flow designed or run on this machine. The ones that wait for you come first.</p>
+  <div id="list"></div>
+</main>
+<script>
+const KEY = "__LOOP_FLOW_KEY__";
+const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const order = ["waiting", "running", "drawing", "ready", "idle", "ended", "stopped", "missing"];
+let shown = "";
+async function refresh() {
+  let flows;
+  try { flows = (await (await fetch("api/flows")).json()).flows; } catch { return; }
+  const projects = {};
+  for (const f of flows) (projects[f.cwd] ??= []).push(f);
+  const rank = (list) => Math.min(...list.map((f) => order.indexOf(f.status)));
+  const html = flows.length === 0
+    ? `<div id="none">No flow yet. Ask an agent session to design one, or open one with <code>loop-flow.mjs &lt;flow file&gt; view --open</code>.</div>`
+    : Object.entries(projects).sort(([, a], [, b]) => rank(a) - rank(b)).map(([cwd, list]) =>
+      `<h2>${esc(list[0].project)} <small>${esc(cwd)}</small></h2>` + list.sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status)).map((f) => {
+        const inside = `<span class="dot${f.open ? "" : " off"}" title="${f.open ? "Its page is open in a browser" : "Its page is not open"}"></span><span class="what"><b>${esc(f.name)}</b><span class="file">${esc(f.file)}</span>${f.session ? `<span class="session${f.session.open ? " open" : ""}" title="${esc(`Session ${f.session.id}${f.session.open ? (f.session.busy ? ": open, at work" : ": open, idle") : ": not open now"}`)}">${esc(f.session.name ?? `session ${f.session.id.slice(0, 8)}`)}${f.session.open ? "" : " · closed"}</span>` : ""}</span><span class="chip ${esc(f.status)}">${esc(f.words)}</span><button class="forget" data-id="${esc(f.id)}" title="Take it out of this list. Its files stay where they are.">×</button>`;
+        return f.status === "missing" && f.words !== "not drawn yet" ? `<div class="flow">${inside}</div>` : `<a class="flow" href="f/${esc(f.id)}/">${inside}</a>`;
+      }).join("")).join("");
+  if (html !== shown) { shown = html; document.getElementById("list").innerHTML = html; }
+  const waiting = flows.filter((f) => f.status === "waiting").length;
+  document.title = waiting ? `(${waiting}) Flows` : "Flows";
+}
+document.getElementById("list").addEventListener("click", async (event) => {
+  const button = event.target.closest("button.forget");
+  if (!button) return;
+  event.preventDefault();
+  await fetch("api/forget", { method: "POST", headers: { "content-type": "application/json", "x-loop-flow": KEY }, body: JSON.stringify({ id: button.dataset.id }) });
+  refresh();
+});
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

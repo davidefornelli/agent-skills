@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Installs what the loop-engineering skill needs besides itself, for Claude Code and Cursor:
+// Installs what the loop-engineering skill needs besides itself, for Claude Code, Cursor and
+// Antigravity CLI:
 // - the four subagents (loop-planner, loop-implementer, loop-implementer-senior, loop-reviewer)
 //   into <config>/agents, each with the model of its role;
 // - the specialists: agents of the user adopted into the loop as `loop-implementer-<name>` or
@@ -10,6 +11,10 @@
 //   (Claude Code: settings.json, PreToolUse on Agent and SubagentStop; Cursor: hooks.json,
 //   subagentStart and subagentStop).
 // <config> is ~/.claude or ~/.cursor (CLAUDE_CONFIG_DIR and CURSOR_CONFIG_DIR are honoured).
+// Antigravity gets all of it as one plugin, <config>/plugins/loop-engineering (<config> is
+// ~/.gemini/config; ANTIGRAVITY_CLI_CONFIG_DIR is honoured): plugin.json, agents/, hooks/ and the
+// plugin's own hooks.json (PreToolUse on invoke_subagent and send_message, Stop). The user's
+// ~/.gemini/config/hooks.json is not touched.
 //
 // Idempotent. A new run keeps the model (and effort) of each installed agent, touches only the
 // hook entries that point into hooks/loop-engineering, and writes a hook file (after a backup in
@@ -22,11 +27,13 @@ import { fileURLToPath } from "node:url";
 
 const USAGE = `Usage: node install.mjs [options]
 
-  --target claude|cursor|all  the harness to set up (default: each one whose config folder exists)
+  --target claude|cursor|antigravity|all
+                              the harness to set up (default: each one whose config folder exists)
   --model <role>=<model>      the model of a role: planner, implementer, senior, reviewer.
                               Repeatable; needs one target. Claude Code takes opus, sonnet, haiku,
                               inherit or a full model id; Cursor takes inherit or an id from
-                              \`cursor-agent --list-models\`.
+                              \`cursor-agent --list-models\`; Antigravity takes inherit, flash or pro
+                              (it ignores an agent with any other model).
   --adopt <agent>=<role>[:<name>]
                               adopt one of your own agents as a specialist of the loop: role is
                               implementer or reviewer, name (default: the agent's) is what a plan
@@ -36,7 +43,8 @@ const USAGE = `Usage: node install.mjs [options]
   --project <dir>             install only the agents, into <dir>/.claude/agents or
                               <dir>/.cursor/agents (needs --target claude|cursor), with the
                               specialists of the user's folder. The Cursor CLI loads subagents only
-                              from the workspace.
+                              from the workspace. With --target antigravity: the whole plugin, into
+                              <dir>/.agents/plugins/loop-engineering.
   --check                     change nothing: report what is installed (exit 0 ready, 1 not)
   --force                     replace agents whose text differs from the bundled one (their model
                               is kept) and delete the agents of older versions
@@ -62,11 +70,26 @@ const ROLES = {
   reviewer: { agent: "loop-reviewer", claude: { model: "opus", effort: "high", tools: "Read, Grep, Glob, Bash, Write" } },
 };
 for (const role of Object.values(ROLES)) role.cursor = { model: "inherit" };
+// Antigravity agents: subagents only, with the tools of the role (native names: an omitted list is
+// a small read-only set, an unknown name can hang the subagent). `inherit` follows the
+// orchestrator's model, `flash` and `pro` are Antigravity's own tiers.
+const READ_TOOLS = ["view_file", "grep_search", "find_by_name", "list_dir"];
+const AGY_TOOLS = {
+  planner: [...READ_TOOLS, "run_command", "write_to_file", "replace_file_content", "search_web", "read_url_content"],
+  implementer: [...READ_TOOLS, "write_to_file", "replace_file_content", "multi_replace_file_content", "run_command", "manage_task", "command_status"],
+  reviewer: [...READ_TOOLS, "run_command", "command_status", "write_to_file"],
+};
+AGY_TOOLS.senior = AGY_TOOLS.implementer;
+for (const [key, role] of Object.entries(ROLES)) role.antigravity = { model: "inherit", tools: `[${AGY_TOOLS[key].join(", ")}]` };
+const AGY_MODELS = ["inherit", "flash", "pro"];
+const PLUGIN = "loop-engineering";
 
 const HARNESSES = {
   claude: { label: "Claude Code", dir: process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), projectDir: ".claude", hookFile: "settings.json" },
   cursor: { label: "Cursor", dir: process.env.CURSOR_CONFIG_DIR ?? join(homedir(), ".cursor"), projectDir: ".cursor", hookFile: "hooks.json" },
+  antigravity: { label: "Antigravity CLI", dir: process.env.ANTIGRAVITY_CLI_CONFIG_DIR ?? join(homedir(), ".gemini", "config"), projectDir: ".agents", hookFile: "hooks.json" },
 };
+const ONE = "--target claude, --target cursor or --target antigravity";
 
 const HOOKS = ["agent-guard.mjs", "subagent-audit.mjs", "subagent-verify.mjs"];
 const HOOK_FILES = ["common.mjs", ...HOOKS];
@@ -105,7 +128,7 @@ for (let i = 0; i < argv.length; i++) {
   value ??= argv[++i];
   if (value === undefined || value === "") usage(`${name} needs a value.`);
   if (name === "--target") {
-    if (!["claude", "cursor", "all"].includes(value)) usage(`--target is claude, cursor or all, not "${value}".`);
+    if (!["claude", "cursor", "antigravity", "all"].includes(value)) usage(`--target is claude, cursor, antigravity or all, not "${value}".`);
     target = value;
   } else if (name === "--project") {
     project = resolve(value);
@@ -135,10 +158,15 @@ const PERMISSIONS = on.has("--with-permissions");
 const UNINSTALL = on.has("--uninstall");
 
 const targets = target === "all" ? Object.keys(HARNESSES) : target ? [target] : Object.keys(HARNESSES).filter((h) => existsSync(HARNESSES[h].dir));
-if (targets.length === 0) usage(`Neither ${HARNESSES.claude.dir} nor ${HARNESSES.cursor.dir} exists: name the harness with --target.`);
-if (Object.keys(MODELS).length > 0 && targets.length !== 1) usage("Model names differ between harnesses: with --model, name one with --target claude or --target cursor.");
-if (ADOPT.length > 0 && targets.length !== 1) usage("Agents differ between harnesses: with --adopt, name one with --target claude or --target cursor.");
-if (project && (target === null || target === "all")) usage("--project needs --target claude or --target cursor.");
+if (targets.length === 0) usage(`None of ${Object.values(HARNESSES).map((h) => h.dir).join(", ")} exists: name the harness with --target.`);
+if (Object.keys(MODELS).length > 0 && targets.length !== 1) usage(`Model names differ between harnesses: with --model, name one with ${ONE}.`);
+if (ADOPT.length > 0 && targets.length !== 1) usage(`Agents differ between harnesses: with --adopt, name one with ${ONE}.`);
+if (project && (target === null || target === "all")) usage(`--project needs ${ONE}.`);
+for (const [role, model] of Object.entries(MODELS)) {
+  if (targets[0] === "antigravity" && !AGY_MODELS.includes(model)) {
+    usage(`--model ${role}=${model}: an Antigravity agent takes ${AGY_MODELS.join(", ")} (inherit: the orchestrator's model; flash and pro: Antigravity's tiers). It ignores an agent with any other model.`);
+  }
+}
 if (project && !existsSync(project)) usage(`--project: ${project} does not exist.`);
 if (CHECK && (FORCE || UNINSTALL || PERMISSIONS || DRY || Object.keys(MODELS).length > 0 || ADOPT.length > 0)) usage("--check changes nothing: use it alone, with --target or --project.");
 if (UNINSTALL && (Object.keys(MODELS).length > 0 || ADOPT.length > 0)) usage("--uninstall takes no --model and no --adopt.");
@@ -174,7 +202,12 @@ function parse(text) {
 
 /** The bundled agent (front matter: name and description) with the harness's lines added. */
 function render(source, harness, role, { model, effort }) {
-  const extra = harness === "claude" ? { model, effort, tools: ROLES[role].claude.tools } : { model };
+  const extra =
+    harness === "claude"
+      ? { model, effort, tools: ROLES[role].claude.tools }
+      : harness === "antigravity"
+        ? { subagent: true, mainAgent: false, model, tools: ROLES[role].antigravity.tools }
+        : { model };
   const lines = Object.entries(extra).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}: ${v}`);
   return `---\n${[source.head, ...lines].join("\n")}\n---\n${source.body}`;
 }
@@ -190,7 +223,18 @@ function withLine(text, key, value) {
 }
 
 const bundled = (role) => parse(read(join(here, "agents", `${ROLES[role].agent}.md`)));
-const agentsDir = (harness) => (project ? join(project, HARNESSES[harness].projectDir, "agents") : join(HARNESSES[harness].dir, "agents"));
+// Antigravity: the plugin's folder, in the config or in the project's .agents.
+const pluginDir = (root) => join(root, "plugins", PLUGIN);
+const homeOf = (harness, root) => (harness === "antigravity" ? join(pluginDir(root), "agents") : join(root, "agents"));
+/** Where this run writes the loop's agents and the adopted copies. */
+const agentsDir = (harness) => homeOf(harness, project ? join(project, HARNESSES[harness].projectDir) : HARNESSES[harness].dir);
+/** Where the user's install keeps them. */
+const userAgentsDir = (harness) => homeOf(harness, HARNESSES[harness].dir);
+/** Where the user's own agents are (the originals of the specialists): project folder first. */
+const originDirs = (harness) =>
+  harness === "antigravity"
+    ? [...new Set([project && join(project, ".agents", "agents"), join(HARNESSES[harness].dir, "agents")].filter(Boolean))]
+    : [...new Set([agentsDir(harness), join(HARNESSES[harness].dir, "agents")])];
 
 /**
  * An installed agent against the bundle: `unedited` when only its model and effort differ from
@@ -208,7 +252,7 @@ function installAgent(harness, role) {
   const file = join(agentsDir(harness), `${ROLES[role].agent}.md`);
   const now = installed(harness, role, file);
   // A project copy starts from the model of the user's copy: one choice per role and harness.
-  const user = project ? installed(harness, role, join(HARNESSES[harness].dir, "agents", `${ROLES[role].agent}.md`)) : null;
+  const user = project ? installed(harness, role, join(userAgentsDir(harness), `${ROLES[role].agent}.md`)) : null;
   const defaults = ROLES[role][harness];
   const model = MODELS[role] ?? now?.fm.model ?? user?.fm.model ?? defaults.model;
   const effort = defaults.effort && (now?.fm.effort ?? user?.fm.effort ?? defaults.effort);
@@ -300,14 +344,19 @@ function list(e) {
 
 /** The user's agent `agent` (a file name without `.md`, or a `name:`): project folder first. */
 function findOrigin(harness, agent) {
-  const dirs = [...new Set([agentsDir(harness), join(HARNESSES[harness].dir, "agents")])].filter((d) => existsSync(d));
+  const dirs = originDirs(harness).filter((d) => existsSync(d));
+  // Antigravity also takes an agent as <name>/agent.md.
+  const files = (dir) => [
+    ...readdirSync(dir).filter((f) => f.endsWith(".md")).sort().map((f) => ({ file: join(dir, f), base: basename(f, ".md") })),
+    ...(harness === "antigravity" ? readdirSync(dir).sort().filter((f) => existsSync(join(dir, f, "agent.md"))).map((f) => ({ file: join(dir, f, "agent.md"), base: f })) : []),
+  ];
   for (const dir of dirs) {
-    if (existsSync(join(dir, `${agent}.md`))) return { file: join(dir, `${agent}.md`), base: agent };
+    const hit = files(dir).find((f) => f.base === agent);
+    if (hit) return hit;
   }
   for (const dir of dirs) {
-    for (const f of readdirSync(dir).filter((f) => f.endsWith(".md")).sort()) {
-      if (parse(read(join(dir, f))).fm.name === agent) return { file: join(dir, f), base: basename(f, ".md") };
-    }
+    const hit = files(dir).find((f) => parse(read(f.file)).fm.name === agent);
+    if (hit) return hit;
   }
   return null;
 }
@@ -342,6 +391,20 @@ function compose(harness, role, name, origin) {
         if (left.length > 0) lines.push(`disallowedTools: ${left.join(", ")}`);
       }
       notes.push(`${need.join(" and ")} added: a reviewer runs the checks and writes its verdict file`);
+    }
+  } else if (harness === "antigravity") {
+    // Antigravity: native tool names; an agent without a list gets a small read-only set.
+    const tools = list(get("tools"));
+    const writes = ["write_to_file", "replace_file_content", "multi_replace_file_content"];
+    if (role === "implementer" && !(tools?.includes("run_command") && tools.some((t) => writes.includes(t)))) {
+      return { refusal: `${called} cannot both edit files and run commands (its tools: ${tools ? tools.join(", ") : "none listed"}): adopt it as a reviewer` };
+    }
+    drop.add("tools").add("subagent").add("mainAgent");
+    const need = role === "reviewer" ? ["run_command", "write_to_file"].filter((t) => !tools?.includes(t)) : [];
+    lines.push("subagent: true", "mainAgent: false", `tools: [${[...new Set([...(tools ?? READ_TOOLS), ...need])].join(", ")}]`);
+    if (need.length > 0) notes.push(`${need.join(" and ")} added: a reviewer runs the checks and writes its verdict file`);
+    if (scalar(get("model")) && !AGY_MODELS.includes(scalar(get("model")))) {
+      return { refusal: `${called} has model "${scalar(get("model"))}", which Antigravity ignores the agent for (it takes ${AGY_MODELS.join(", ")})` };
     }
   } else if (/^true$/i.test(scalar(get("readonly")))) {
     if (role === "implementer") return { refusal: `${called} is read-only (readonly: true): adopt it as a reviewer` };
@@ -378,7 +441,7 @@ function adoptedIn(dir) {
 /** What to write in this run: the copies already here (a project also gets the user's), then --adopt. */
 function adoptions(harness) {
   const wanted = new Map();
-  const dirs = [...new Set([join(HARNESSES[harness].dir, "agents"), agentsDir(harness)])];
+  const dirs = [...new Set([userAgentsDir(harness), agentsDir(harness)])];
   for (const dir of dirs) for (const a of adoptedIn(dir)) wanted.set(`${a.role}-${a.name}`, { role: a.role, name: a.name, agent: a.agent });
   for (const a of ADOPT) wanted.set(`${a.role}-${a.name}`, { ...a, asked: true });
   return [...wanted.values()];
@@ -404,8 +467,8 @@ function installAdopted(harness, { role, name, agent, asked }) {
 for (const a of ADOPT) {
   const harness = targets[0];
   const origin = findOrigin(harness, a.agent);
-  const where = [...new Set([agentsDir(harness), join(HARNESSES[harness].dir, "agents")])].join(" or ");
-  const refusal = origin ? compose(harness, a.role, a.name, origin).refusal : `no agent "${a.agent}" in ${where} (a file name without .md, or a name: line)`;
+  const where = originDirs(harness).join(" or ");
+  const refusal = origin ? compose(harness, a.role, a.name, origin).refusal : `no agent "${a.agent}" in ${where} (a file name without .md${harness === "antigravity" ? ", a folder with an agent.md" : ""}, or a name: line)`;
   if (refusal) {
     console.error(`--adopt ${a.agent}=${a.role}: ${refusal}.`);
     process.exit(1);
@@ -418,8 +481,10 @@ for (const a of ADOPT) {
 // the same file names installed elsewhere belong to someone else and stay.
 const OURS = new RegExp(`[\\\\/]hooks[\\\\/]loop-engineering[\\\\/](${HOOKS.map((h) => h.replace(".", "\\.")).join("|")})`);
 const isOurs = (hook) => [hook?.command, ...(hook?.args ?? [])].some((s) => typeof s === "string" && OURS.test(s));
-const hooksDir = (harness) => join(HARNESSES[harness].dir, "hooks", "loop-engineering");
-const command = (harness, file) => `node "${join(hooksDir(harness), file)}" --harness ${harness}`;
+const hooksDir = (harness) =>
+  harness === "antigravity" ? join(pluginDir(project ? join(project, ".agents") : HARNESSES.antigravity.dir), "hooks") : join(HARNESSES[harness].dir, "hooks", "loop-engineering");
+// Antigravity runs a plugin's hooks in the plugin's folder.
+const command = (harness, file) => (harness === "antigravity" ? `node ./hooks/${file} --harness antigravity` : `node "${join(hooksDir(harness), file)}" --harness ${harness}`);
 
 function copyHook(harness, name) {
   const file = join(hooksDir(harness), name);
@@ -468,6 +533,43 @@ function cursorHooks(config) {
   config.hooks.subagentStop.push({ command: command("cursor", "subagent-verify.mjs"), timeout: 900, matcher: ANY_IMPLEMENTER });
 }
 
+/** Antigravity: the plugin's own hooks.json, all of it ours. */
+function antigravityHooks() {
+  const entry = (file, timeout) => ({ type: "command", command: command("antigravity", file), timeout });
+  return {
+    [PLUGIN]: {
+      PreToolUse: [
+        { matcher: "invoke_subagent", hooks: [entry("agent-guard.mjs", 10)] },
+        { matcher: "send_message", hooks: [entry("subagent-verify.mjs", 900)] },
+      ],
+      Stop: [entry("subagent-audit.mjs", 10)],
+    },
+  };
+}
+
+const MANIFEST = {
+  name: PLUGIN,
+  description: "The subagents and hooks of the loop-engineering skill: planner, implementers and reviewer, a guard on their launch, a check after each implementer and an audit log.",
+  version: "1.0.0",
+};
+const json = (data) => JSON.stringify(data, null, 2) + "\n";
+
+/** Antigravity: plugin.json and hooks.json in the plugin folder, or their removal. */
+function antigravityPlugin() {
+  const dir = dirname(hooksDir("antigravity"));
+  for (const [name, data] of [["plugin.json", MANIFEST], ["hooks.json", antigravityHooks()]]) {
+    const file = join(dir, name);
+    if (UNINSTALL) {
+      if (existsSync(file)) remove(file, `- ${file}`);
+    } else if (existsSync(file) && read(file) === json(data)) say(`= ${file}`);
+    else write(file, json(data), `${existsSync(file) ? "~" : "+"} ${file}`);
+  }
+  if (UNINSTALL && existsSync(dir) && (DRY || readdirSync(dir).filter((f) => f !== "agents" || readdirSync(join(dir, f)).length > 0).length === 0)) {
+    if (DRY) say(`- ${dir} (when nothing else is left in it)`);
+    else rmSync(dir, { recursive: true });
+  }
+}
+
 /** Our entries in a hook file's data, in a comparable form. */
 function ourEntries(harness, data) {
   const out = [];
@@ -498,6 +600,7 @@ function readJson(file) {
 }
 
 function registerHooks(harness) {
+  if (harness === "antigravity") return antigravityPlugin();
   const file = join(HARNESSES[harness].dir, HARNESSES[harness].hookFile);
   const { text, data } = readJson(file);
   (harness === "claude" ? claudeHooks : cursorHooks)(data);
@@ -512,6 +615,34 @@ function registerHooks(harness) {
 }
 
 // ---------------------------------------------------------------- --check
+/** Antigravity: the plugin's files, whether it is on, and whether the skill is in reach. */
+function checkPlugin(ok, bad, warn) {
+  const dir = dirname(hooksDir("antigravity"));
+  const stale = HOOK_FILES.filter((f) => !existsSync(join(hooksDir("antigravity"), f)) || read(join(hooksDir("antigravity"), f)) !== read(join(here, "hooks", f)));
+  if (stale.length === 0) ok(`hooks: ${HOOK_FILES.length} files in ${hooksDir("antigravity")}`);
+  else bad(`hooks: ${stale.join(", ")} missing or out of date in ${hooksDir("antigravity")}`);
+  for (const [name, data] of [["plugin.json", MANIFEST], ["hooks.json", antigravityHooks()]]) {
+    const file = join(dir, name);
+    if (!existsSync(file)) bad(`${name}: missing (${file})`);
+    else if (read(file) !== json(data)) bad(`${name}: out of date (${file})`);
+    else ok(`${name}${name === "hooks.json" ? ": agent-guard, subagent-verify, subagent-audit registered" : ""}`);
+  }
+  // The plugin can be switched off in the config's config.json (agy plugin disable).
+  const settings = join(HARNESSES.antigravity.dir, "config.json");
+  let enabled = true;
+  try {
+    enabled = JSON.parse(read(settings)).plugins?.[PLUGIN]?.enabled !== false;
+  } catch {
+    // no config.json: the plugin is on
+  }
+  if (enabled) ok("plugin enabled");
+  else bad(`the plugin is disabled in ${settings}: agy plugin enable ${PLUGIN}`);
+  const skill = [project && join(project, ".agents", "skills"), join(HARNESSES.antigravity.dir, "skills")].filter(Boolean).map((d) => join(d, "loop-engineering", "SKILL.md"));
+  const found = skill.find((f) => existsSync(f));
+  if (found) ok(`skill: ${dirname(found)}`);
+  else warn(`the skill is not where Antigravity looks (${skill.map(dirname).join(" or ")}): npx skills add davidefornelli/agent-skills --skill loop-engineering -a antigravity -g, or a link to this folder`);
+}
+
 function check() {
   let problems = 0;
   const ok = (m) => console.log(`  ok    ${m}`);
@@ -521,13 +652,14 @@ function check() {
     console.log(`  FAIL  ${m}`);
   };
   const again = (harness) => `node ${join(here, "install.mjs")} --target ${harness}${project ? ` --project ${project}` : ""}`;
+  const agy = (harness) => harness === "antigravity";
 
   let found = 0;
   for (const harness of targets) {
     const { label, dir, hookFile } = HARNESSES[harness];
     const agents = Object.keys(ROLES).map((role) => ({ role, file: join(agentsDir(harness), `${ROLES[role].agent}.md`) }));
-    const any = agents.some((a) => existsSync(a.file)) || (!project && existsSync(hooksDir(harness)));
-    console.log(`${label} (${project ? agentsDir(harness) : dir})`);
+    const any = agents.some((a) => existsSync(a.file)) || ((!project || agy(harness)) && existsSync(hooksDir(harness)));
+    console.log(`${label} (${agy(harness) ? dirname(agentsDir(harness)) : project ? agentsDir(harness) : dir})`);
     // Without --target, a harness that merely exists on the machine is not required.
     if (!any && target === null) {
       warn(`not installed. To install: ${again(harness)}`);
@@ -541,7 +673,8 @@ function check() {
       else if (now.fm.name !== name) bad(`${name}: ${file} declares name "${now.fm.name}"`);
       else {
         const model = now.fm.model ?? "none (follows the launching conversation)";
-        ok(`${name}  model: ${model}${now.unedited ? "" : "  (text differs from the bundle: edited, or from another version)"}`);
+        if (agy(harness) && now.fm.model && !AGY_MODELS.includes(now.fm.model)) bad(`${name}: model "${now.fm.model}": Antigravity ignores an agent whose model is not ${AGY_MODELS.join(", ")} (${file})`);
+        else ok(`${name}  model: ${model}${now.unedited ? "" : "  (text differs from the bundle: edited, or from another version)"}`);
       }
     }
     for (const name of LEGACY_AGENTS) {
@@ -559,10 +692,19 @@ function check() {
       else ok(`${type}  model: ${made.model}  (adopted from ${made.called})`);
     }
     const taken = new Set(copies.map((c) => c.agent));
-    const free = existsSync(agentsDir(harness))
-      ? readdirSync(agentsDir(harness)).filter((f) => f.endsWith(".md") && !f.startsWith("loop-") && !taken.has(basename(f, ".md"))).map((f) => basename(f, ".md")).sort()
-      : [];
+    const own = agy(harness) ? originDirs(harness) : [agentsDir(harness)];
+    const free = own
+      .filter((d) => existsSync(d))
+      .flatMap((d) => readdirSync(d).filter((f) => (f.endsWith(".md") || (agy(harness) && existsSync(join(d, f, "agent.md")))) && !f.startsWith("loop-")))
+      .map((f) => basename(f, ".md"))
+      .filter((f) => !taken.has(f))
+      .sort();
     if (free.length > 0) console.log(`  note  your other agents here: ${free.join(", ")}. One can join the loop as a specialist: --adopt <agent>=<implementer|reviewer>[:<name>]`);
+    if (agy(harness)) {
+      checkPlugin(ok, bad, warn);
+      if (problems > 0) console.log(`  To repair: ${again(harness)}`);
+      continue;
+    }
     if (project) continue;
 
     const stale = HOOK_FILES.filter((f) => !existsSync(join(hooksDir(harness), f)) || read(join(hooksDir(harness), f)) !== read(join(here, "hooks", f)));
@@ -606,14 +748,14 @@ for (const harness of targets) {
   legacyAgents(harness);
   if (UNINSTALL) for (const copy of adoptedIn(agentsDir(harness))) remove(copy.file, `- ${copy.file} (adopted from ${copy.agent})`);
   else for (const adoption of adoptions(harness)) installAdopted(harness, adoption);
-  if (project) continue;
+  if (project && harness !== "antigravity") continue;
   if (UNINSTALL) {
     if (existsSync(hooksDir(harness))) remove(hooksDir(harness), `- ${hooksDir(harness)}`);
   } else {
     for (const name of HOOK_FILES) copyHook(harness, name);
   }
   registerHooks(harness);
-  if (PERMISSIONS && harness === "cursor") say("! --with-permissions applies to Claude Code only");
+  if (PERMISSIONS && harness !== "claude") say("! --with-permissions applies to Claude Code only");
 }
 
 const names = targets.map((h) => HARNESSES[h].label).join(" and ");

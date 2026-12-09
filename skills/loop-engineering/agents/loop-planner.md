@@ -46,8 +46,8 @@ Sections, in this order:
    - install step to run in a fresh worktree (e.g. `npm ci`), or `none`;
    - fast check: the commands an implementer's work must pass before it reports, one per line,
      all together under 10 minutes (types, lint, the tests near the change). Write `auto` when the
-     project has a `verify-fast` file (in `.claude/` or `.cursor/`) or uses TypeScript with vitest
-     (both are detected), `none` only when the project has nothing to run;
+     project has a `verify-fast` file (in `.claude/`, `.cursor/` or `.agents/`) or uses TypeScript
+     with vitest (both are detected), `none` only when the project has nothing to run;
    - full verification: the one command the orchestrator runs on the merged result of each wave.
 4. **Work packages**, each with:
    - id (`P1`, `P2`…), title, one-paragraph objective;

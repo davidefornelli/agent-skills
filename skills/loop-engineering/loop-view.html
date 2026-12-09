@@ -1,0 +1,784 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loop view</title>
+<!-- Only the two 3D tabs use these: three.js is fetched when one of them is first opened. -->
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --ink: #1d1d1b; --muted: #6d6b64; --line: #e0ddd4; --soft: #efede6;
+    --passed: #2f8f4e; --merged: #2b6fd1; --running: #d18a00; --failed: #cf3b32; --todo: #a9a69c; --unknown: #8a6fb5;
+    --passed-bg: #e3f3e8; --merged-bg: #e2ecfb; --running-bg: #fbf0d6; --failed-bg: #fbe4e2; --todo-bg: #efede6; --unknown-bg: #ece6f5;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141413; --panel: #1d1d1b; --ink: #ecebe6; --muted: #98958b; --line: #32312d; --soft: #262623;
+      --passed: #56c27a; --merged: #6aa5f5; --running: #f0b440; --failed: #f0695f; --todo: #6f6d66; --unknown: #b39ddb;
+      --passed-bg: #1c3024; --merged-bg: #1b2a40; --running-bg: #3a2e12; --failed-bg: #3d1f1c; --todo-bg: #262623; --unknown-bg: #2c2638;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { color-scheme: light dark; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  code, .mono { font-family: var(--mono); font-size: 0.92em; }
+  button, select { font: inherit; color: inherit; }
+
+  header { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); padding: 14px 20px 12px; }
+  .top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px; }
+  h1 { font-size: 18px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+  .top select { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; max-width: 46ch; }
+  .phase { font-weight: 600; padding: 2px 10px; border-radius: 99px; background: var(--todo-bg); }
+  .phase.running { background: var(--running-bg); color: var(--running); }
+  .phase.failed { background: var(--failed-bg); color: var(--failed); }
+  .phase.merged { background: var(--merged-bg); color: var(--merged); }
+  .phase.passed { background: var(--passed-bg); color: var(--passed); }
+  .meta { color: var(--muted); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 2px 16px; margin-top: 6px; }
+  .meta b { color: var(--ink); font-weight: 600; }
+  .stale { color: var(--failed); }
+
+  .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
+  .step { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+  .step.done { border-color: transparent; background: var(--passed-bg); color: var(--passed); }
+  .step.now { border-color: var(--running); background: var(--running); color: var(--bg); font-size: 14px; padding: 5px 14px; }
+  .step.now.stopped { border-color: var(--todo); background: var(--todo); }
+  .step.now .dot { --c: var(--bg); margin: 0; animation: pulse 1.4s ease-in-out infinite; }
+  .step.now.stopped .dot { animation: none; }
+  .step.now.waiting { border-color: var(--failed); background: var(--failed); }
+  .nowline .source { display: block; color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+  .flow .to { color: var(--todo); }
+  .cycle { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 8px; border: 1px dashed var(--todo); border-radius: 12px; }
+  .cycle .again { color: var(--muted); font-size: 11.5px; margin-left: 4px; }
+  .nowline { margin-top: 10px; font-size: 14.5px; }
+  .nowline b { font-weight: 650; }
+  .nowline .when { color: var(--muted); font-size: 12.5px; margin-left: 8px; }
+  .nowline .quiet { color: var(--failed); font-size: 12.5px; margin-left: 8px; }
+  .bar { display: flex; height: 10px; border-radius: 99px; overflow: hidden; background: var(--soft); margin-top: 12px; }
+  .bar i { display: block; min-width: 2px; transition: flex-grow 0.4s; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 7px; font-size: 12.5px; color: var(--muted); }
+  .legend span::before, .dot { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--c); }
+  .legend b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .s-passed { --c: var(--passed); --cb: var(--passed-bg); } .s-merged { --c: var(--merged); --cb: var(--merged-bg); }
+  .s-running { --c: var(--running); --cb: var(--running-bg); } .s-failed { --c: var(--failed); --cb: var(--failed-bg); }
+  .s-todo { --c: var(--todo); --cb: var(--todo-bg); } .s-unknown { --c: var(--unknown); --cb: var(--unknown-bg); }
+  .bar i { background: var(--c); }
+  .s-running .dot, .dot.s-running { animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.35; transform: scale(0.75); } }
+  @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } .bar i { transition: none; } }
+
+  .problems { margin: 14px 20px 0; padding: 10px 14px; border: 1px solid var(--failed); background: var(--failed-bg); border-radius: 8px; font-size: 13px; }
+  .problems div + div { margin-top: 4px; }
+  .problems.notes { border-color: var(--line); background: var(--soft); color: var(--muted); }
+  .step.done.last { background: var(--passed); color: var(--bg); font-size: 14px; padding: 5px 14px; }
+
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; padding: 16px 20px 60px; align-items: start; }
+  @media (max-width: 1000px) { main { grid-template-columns: minmax(0, 1fr); } }
+
+  .wave { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); }
+  .wave:first-child { border-top: 0; padding-top: 0; }
+  @media (max-width: 640px) { .wave { grid-template-columns: minmax(0, 1fr); } }
+  .wave h2 { font-size: 14px; margin: 0; font-weight: 650; }
+  .wave .note { color: var(--muted); font-size: 12px; margin-top: 3px; overflow-wrap: anywhere; }
+  .wave.over h2, .wave.planned h2 { color: var(--muted); }
+  .card.current, .node.current { box-shadow: 0 0 0 2px var(--running); }
+  details.earlier { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 12px; }
+  details.earlier > summary { cursor: pointer; font-weight: 650; color: var(--muted); padding: 2px 0 12px; }
+  .node.s-passed { opacity: 0.6; }
+  .wave.now h2::after { content: "now"; margin-left: 8px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--running); background: var(--running-bg); padding: 1px 7px; border-radius: 99px; vertical-align: 1px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+  .chip { font-size: 11.5px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .chip.PASS { border-color: transparent; background: var(--passed-bg); color: var(--passed); }
+  .chip.FAIL { border-color: transparent; background: var(--failed-bg); color: var(--failed); }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 8px; }
+  .card { text-align: left; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 7px; padding: 7px 9px 8px; cursor: pointer; min-height: 74px; display: flex; flex-direction: column; gap: 3px; transition: opacity 0.12s; }
+  .card:hover, .card:focus-visible { border-color: var(--c); outline: none; }
+  .card .head { display: flex; align-items: center; gap: 0; }
+  .card .id { font-family: var(--mono); font-weight: 700; font-size: 13px; }
+  .card .who { margin-left: auto; font-size: 11px; color: var(--muted); }
+  .card .title { font-size: 12.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--ink); }
+  .card .foot { margin-top: auto; display: flex; flex-wrap: wrap; gap: 3px; padding-top: 3px; }
+  .card .chip { font-size: 10.5px; padding: 0 6px; }
+  .planned .card { border-style: dashed; border-left-style: solid; background: transparent; }
+  .over .card { opacity: 0.72; }
+  .cards.focus .card { opacity: 0.28; }
+  .cards.focus .card.self, .cards.focus .card.needs, .cards.focus .card.feeds { opacity: 1; }
+  .card { position: relative; }
+  .card.needs { box-shadow: 0 0 0 2px var(--merged); }
+  .card.feeds { box-shadow: 0 0 0 2px var(--running); }
+  .card.self { box-shadow: 0 0 0 2px var(--ink); }
+  /* What a lit package is to the one pointed at, written on it. */
+  .card .rel { position: absolute; top: -10px; left: 8px; z-index: 1; font-size: 10.5px; font-weight: 650; line-height: 17px; padding: 0 8px; border-radius: 99px; white-space: nowrap; color: var(--panel); background: var(--ink); }
+  .card.needs .rel { background: var(--merged); }
+  .card.feeds .rel { background: var(--running); }
+  #links { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 4; }
+  #links path { fill: none; stroke-width: 2; }
+  #links .needs { stroke: var(--merged); } #links .feeds { stroke: var(--running); }
+  #links marker.needs path { fill: var(--merged); stroke: none; } #links marker.feeds path { fill: var(--running); stroke: none; }
+
+  aside { position: sticky; top: calc(var(--head, 130px) + 16px); max-height: calc(100vh - var(--head, 130px) - 32px); overflow: auto; }
+  @media (max-width: 1000px) { aside { position: static; max-height: none; } }
+  .wave { scroll-margin-top: calc(var(--head, 130px) + 12px); }
+  .tabs { display: inline-flex; gap: 2px; padding: 2px; background: var(--soft); border-radius: 8px; margin-bottom: 12px; }
+  .tabs button { border: 0; background: none; padding: 4px 14px; border-radius: 6px; cursor: pointer; color: var(--muted); font-weight: 600; }
+  .tabs button[aria-selected="true"] { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+  .fit { margin-left: 14px; color: var(--muted); font-size: 12.5px; display: none; }
+  body[data-view="graph"] .fit { display: inline; }
+  body[data-view="3d"] .tabs { margin-bottom: 10px; }
+  #view3d { display: none; position: relative; height: calc(100vh - var(--head, 130px) - 96px); min-height: 420px; border-radius: 12px; overflow: hidden; background: #04060c; border: 1px solid var(--line); }
+  #viewg3 { display: none; position: relative; height: calc(100vh - var(--head, 130px) - 96px); min-height: 420px; border-radius: 12px; overflow: hidden; background: #04060c; border: 1px solid var(--line); cursor: grab; }
+  body[data-view="3d"] #view3d, body[data-view="g3"] #viewg3 { display: block; }
+  body[data-view="3d"] #wavesview, body[data-view="3d"] aside, body[data-view="g3"] #wavesview, body[data-view="g3"] aside { display: none; }
+  body[data-view="3d"] main, body[data-view="g3"] main { grid-template-columns: minmax(0, 1fr); padding-bottom: 16px; }
+  body[data-view="g3"] .tabs { margin-bottom: 10px; }
+  #view3d canvas { display: block; cursor: grab; }
+  #viewg3 .hud3d { z-index: 2; }
+  #viewg3 .scene-tooltip { z-index: 3; }
+  .hud3d { position: absolute; left: 14px; bottom: 12px; right: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; color: #9fb0d4; font-size: 12px; pointer-events: none; }
+  .hud3d button { pointer-events: auto; background: rgb(12 18 32 / 0.8); color: #dbe6ff; border: 1px solid #2a3b61; border-radius: 7px; padding: 4px 12px; cursor: pointer; font-weight: 600; }
+  .hud3d button:hover { border-color: #58a6ff; }
+  .hud3d .key i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin: 0 5px 0 10px; }
+  #msg3d, #msgg3 { position: absolute; inset: 0; display: grid; place-items: center; padding: 30px; text-align: center; color: #9fb0d4; pointer-events: none; }
+  #msg3d:empty, #msgg3:empty { display: none; }
+  .tip3d { position: absolute; max-width: 280px; padding: 7px 10px; border-radius: 8px; background: rgb(8 12 22 / 0.92); border: 1px solid #2a3b61; color: #dbe6ff; font-size: 12.5px; pointer-events: none; }
+  .tip3d b { font-family: var(--mono); }
+  .tip3d div { color: #9fb0d4; margin-top: 2px; }
+  #graphview { display: none; }
+  body[data-view="graph"] #graphview { display: block; }
+  body[data-view="graph"] #wavesview, body[data-view="graph"] aside { display: none; }
+  body[data-view="graph"] main { grid-template-columns: minmax(0, 1fr); }
+  #graph { overflow-x: auto; padding: 6px 2px 14px; }
+  #canvas { position: relative; }
+  #canvas svg { position: absolute; inset: 0; pointer-events: none; }
+  #canvas path { fill: none; stroke: var(--todo); stroke-width: 1.3; opacity: 0.75; }
+  #canvas path.fix { stroke-dasharray: 5 4; }
+  #canvas marker path { fill: var(--todo); stroke: none; opacity: 1; }
+  #canvas marker.needs path { fill: var(--merged); } #canvas marker.feeds path { fill: var(--running); }
+  .node { position: absolute; text-align: left; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 7px; padding: 4px 8px; cursor: pointer; overflow: hidden; transition: opacity 0.12s; }
+  .node:hover, .node:focus-visible { border-color: var(--c); outline: none; }
+  .node .head { display: flex; align-items: center; }
+  .node .id { font-family: var(--mono); font-weight: 700; font-size: 12.5px; }
+  .node .who { margin-left: auto; font-size: 10.5px; color: var(--muted); }
+  .node .title { display: block; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+  #canvas.focus .node { opacity: 0.25; }
+  #canvas.focus .node.self, #canvas.focus .node.needs, #canvas.focus .node.feeds { opacity: 1; }
+  #canvas.focus path { opacity: 0.12; }
+  #canvas.focus path.needs { stroke: var(--merged); stroke-width: 2.2; opacity: 1; }
+  #canvas.focus path.feeds { stroke: var(--running); stroke-width: 2.2; opacity: 1; }
+  .node.self { box-shadow: 0 0 0 2px var(--ink); } .node.needs { box-shadow: 0 0 0 2px var(--merged); } .node.feeds { box-shadow: 0 0 0 2px var(--running); }
+  aside section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
+  aside h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 650; }
+  .list { max-height: 34vh; overflow: auto; margin: 0 -6px; padding: 0 6px; }
+  .row { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12.5px; align-items: baseline; }
+  .row:first-child { border-top: 0; }
+  .row .sub { grid-column: 1 / -1; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .row time, .row .right { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+  .empty { color: var(--muted); font-size: 12.5px; }
+  .hint { color: var(--muted); font-size: 12px; margin: 0 0 10px; }
+  .hint i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin: 0 4px 0 8px; vertical-align: -1px; }
+
+  dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); padding: 0; width: min(620px, calc(100vw - 32px)); max-height: 86vh; }
+  dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+  .sheet { padding: 18px 20px 20px; }
+  .sheet h2 { margin: 0 0 2px; font-size: 16px; }
+  .sheet .statusline { display: flex; align-items: center; gap: 0; color: var(--c); font-weight: 600; margin: 6px 0 12px; }
+  .sheet dl { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 5px 12px; margin: 0; font-size: 13px; }
+  .sheet dt { color: var(--muted); }
+  .sheet dd { margin: 0; overflow-wrap: anywhere; }
+  .sheet .close { float: right; background: none; border: 1px solid var(--line); border-radius: 6px; padding: 2px 9px; cursor: pointer; }
+  .blank { padding: 60px 20px; text-align: center; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1 id="title">Loop view</h1>
+    <select id="loops" hidden aria-label="Loop"></select>
+    <span id="phase" class="phase" hidden></span>
+  </div>
+  <div class="flow" id="flow"></div>
+  <div class="nowline" id="nowline"></div>
+  <div class="meta" id="meta"></div>
+  <div class="bar" id="bar" role="img"></div>
+  <div class="legend" id="legend"></div>
+</header>
+<div id="problems"></div>
+<main>
+  <div>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-view="waves">Waves</button>
+      <button role="tab" data-view="graph">Graph</button>
+      <button role="tab" data-view="g3">Graph 3D</button>
+      <button role="tab" data-view="3d">City 3D</button>
+    </div>
+    <label class="fit" id="fitbox"><input type="checkbox" id="fit"> Fit the graph to the window</label>
+    <div id="wavesview">
+      <p class="hint" id="hint" hidden>Point at a package: each arrow runs from the package done first to the one that waits for it.<i style="background:var(--merged)"></i>the pointed one waits for these<i style="background:var(--running)"></i>these wait for it. Click for the details.</p>
+      <div id="waves"></div>
+    </div>
+    <div id="view3d">
+      <div id="msg3d"></div>
+      <div class="hud3d">
+        <button id="go-now">Go to now</button>
+        <button id="go-all">Whole loop</button>
+        <span>Drag to turn · wheel to zoom · right-drag to move · point at a tower for its arrows · click for the details</span>
+        <span class="key"><i style="background:#35d07f"></i>passed<i style="background:#4a96ff"></i>merged, in review<i style="background:#ffb224"></i>running<i style="background:#ff4a3d"></i>failed<i style="background:#7a8394"></i>to do</span>
+      </div>
+    </div>
+    <div id="viewg3">
+      <div id="stage-g3" style="position:absolute;inset:0"></div>
+      <div id="msgg3"></div>
+      <div class="hud3d">
+        <button id="g3-now">Go to now</button>
+        <button id="g3-all">Whole graph</button>
+        <span>Drag to turn · wheel to zoom · right-drag to move · point at a package for its connections · click for the details</span>
+        <span class="key"><i style="background:#35d07f"></i>passed<i style="background:#4a96ff"></i>merged, in review<i style="background:#ffb224"></i>running<i style="background:#ff4a3d"></i>failed<i style="background:#7a8394"></i>to do<i style="background:#a78bfa;height:3px;width:16px;vertical-align:3px"></i>to a fix</span>
+      </div>
+    </div>
+    <div id="graphview">
+      <p class="hint">Each arrow runs from the package done first to the one that waits for it; a dashed arrow goes from a package to its fix. Passed packages are faded, the ones at work now have a yellow ring. Point at a package:<i style="background:var(--merged)"></i>it waits for these<i style="background:var(--running)"></i>these wait for it. Click for the details.</p>
+      <div id="graph"><div id="canvas"></div></div>
+    </div>
+  </div>
+  <aside>
+    <section><h3>Reviews</h3><div class="list" id="verdicts"></div></section>
+    <section><h3>Agents</h3><div class="list" id="agents"></div></section>
+  </aside>
+</main>
+<svg id="links" aria-hidden="true"><defs>
+  <marker id="head-needs" class="needs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>
+  <marker id="head-feeds" class="feeds" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>
+</defs><g id="arrows"></g></svg>
+<dialog id="detail"><div class="sheet" id="sheet"></div></dialog>
+
+<script>
+const STATUSES = ["passed", "merged", "running", "failed", "todo", "unknown"];
+const WORD = { passed: "passed", merged: "merged, in review", running: "running", failed: "failed", todo: "to do", unknown: "other" };
+const $ = (id) => document.getElementById(id);
+
+/** An element: h("div", {class: "x"}, child, "text"). Text is never parsed as HTML. */
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs ?? {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) el.append(c);
+  return el;
+}
+
+function ago(iso, now) {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "";
+  const s = Math.max(0, Math.round((now - t) / 1000));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+const lasted = (seconds) => (seconds === undefined || seconds === null ? "" : seconds < 90 ? `${seconds}s` : `${Math.round(seconds / 60)} min`);
+const role = (type) => String(type ?? "").replace(/^loop-/, "");
+
+let current = null;   // the id of the loop shown
+let shown = "";       // what is on the page, to skip a render that would change nothing
+let scrolled = false;
+let data = null;
+
+function render(loop) {
+  data = loop;
+  const now = Date.parse(loop.time);
+  document.title = `${loop.title}: ${loop.phase}`;
+  $("title").textContent = loop.title;
+  const c = loop.counts;
+  $("phase").hidden = true;
+  flow(loop, now);
+
+  const meta = $("meta");
+  meta.replaceChildren();
+  const fact = (label, value, extra) => value && meta.append(h("span", extra, `${label} `, h("b", null, value)));
+  fact("Packages passed", `${c.passed} of ${c.total}`);
+  if (loop.round !== null) fact("Round", String(loop.round));
+  if (loop.round_limit !== null) fact("Limit per wave", String(loop.round_limit));
+  if (loop.lock) fact("Orchestrator", loop.lock.released ? "released" : [loop.lock.harness, loop.lock.session?.slice(0, 8)].filter(Boolean).join(" ") || loop.lock.raw, { title: loop.lock.raw });
+  if (loop.state_written) {
+    // A running package with a state nobody wrote for an hour: the orchestrator may have stopped.
+    const quiet = c.running > 0 && now - Date.parse(loop.state_written) > 3600e3;
+    fact("State written", ago(loop.state_written, now), { class: quiet ? "stale" : null, title: loop.state_file });
+  }
+  meta.append(h("span", { title: loop.plan }, h("code", null, loop.plan.split("/").slice(-2).join("/"))));
+
+  const bar = $("bar");
+  bar.replaceChildren(...STATUSES.filter((s) => c[s] > 0).map((s) => h("i", { class: `s-${s}`, style: `flex-grow:${c[s]}`, title: `${c[s]} ${WORD[s]}` })));
+  bar.setAttribute("aria-label", STATUSES.filter((s) => c[s] > 0).map((s) => `${c[s]} ${WORD[s]}`).join(", "));
+  $("legend").replaceChildren(...STATUSES.filter((s) => c[s] > 0).map((s) => h("span", { class: `s-${s}` }, h("b", null, String(c[s])), ` ${WORD[s]}`)));
+
+  document.documentElement.style.setProperty("--head", `${document.querySelector("header").offsetHeight}px`);
+  $("problems").replaceChildren(...[
+    loop.problems.length ? h("div", { class: "problems" }, loop.problems.map((p) => h("div", null, p))) : null,
+    loop.notes.length ? h("div", { class: "problems notes" }, loop.notes.map((p) => h("div", null, p))) : null].filter(Boolean));
+
+  // The waves: the one at work first, then what comes, then what is behind.
+  const byId = new Map(loop.waves.flatMap((w) => w.packages).map((p) => [p.id, p]));
+  const current = new Set(loop.now.packages);
+  const nowWave = loop.now.wave === null ? null : loop.waves[loop.now.wave];
+  const section = (w) => {
+    const over = !w.planned && w.packages.every((p) => p.status === "passed");
+    const rounds = w.rounds_used !== null && w.rounds_used !== undefined ? `${w.rounds_used} of ${w.rounds_limit} rounds used` : "";
+    return h("section", { class: `wave${w.planned ? " planned" : ""}${over ? " over" : ""}${w === nowWave ? " now" : ""}` },
+      h("div", null,
+        h("h2", null, w.title),
+        h("div", { class: "note" }, [`${w.packages.length} package${w.packages.length === 1 ? "" : "s"}`, rounds || w.note].filter(Boolean).join(" · ")),
+        h("div", { class: "chips" }, Object.entries(w.stages ?? {}).map(([stage, v]) => h("span", { class: `chip ${v.result ?? ""}`, title: v.file }, `${stage} ${v.result ?? "?"} · round ${v.round}`)))),
+      h("div", { class: "cards" }, w.packages.map((p) => card(p, byId, current.has(p.id)))));
+  };
+  const coming = loop.waves.filter((w) => w.planned && w !== nowWave);
+  const behind = loop.waves.filter((w) => !w.planned && w !== nowWave);
+  const waves = $("waves");
+  $("hint").hidden = loop.waves.length === 0;
+  const history = behind.length === 0 ? null : h("details", { class: "earlier", open: earlierOpen ?? (!nowWave && coming.length === 0), ontoggle: (e) => (earlierOpen = e.target.open) },
+    h("summary", null, `Earlier waves: ${behind.length}, with ${behind.reduce((n, w) => n + w.packages.length, 0)} packages`),
+    behind.map(section));
+  waves.replaceChildren(...[nowWave && section(nowWave), ...coming.map(section), history].filter(Boolean));
+  if (loop.waves.length === 0) waves.append(h("div", { class: "blank" }, loop.started ? "The state file has no package table yet." : "This loop has not started: there is no state file yet."));
+
+  drawGraph(loop);
+  scene3d?.update(loop);
+  graph3d?.update(loop);
+
+  $("verdicts").replaceChildren(...(loop.verdicts.length ? [...loop.verdicts].reverse().map((v) => {
+    const counted = ["blocker", "major", "minor"].filter((s) => v.counts[s] > 0).map((s) => `${v.counts[s]} ${s}`).join(", ");
+    const failed = v.packages.filter((p) => p.result === "FAIL").flatMap((p) => p.ids);
+    return h("div", { class: "row", title: v.file },
+      h("span", { class: `chip ${v.result ?? ""}` }, v.result ?? "?"),
+      h("span", null, `${v.stage}, round ${v.round}`),
+      h("span", { class: "right" }, counted),
+      failed.length ? h("span", { class: "sub" }, `failed: ${failed.join(", ")}`) : null);
+  }) : [h("div", { class: "empty" }, "No verdict yet.")]));
+
+  $("agents").replaceChildren(...(loop.activity.length ? loop.activity.map((a) =>
+    h("div", { class: "row" },
+      h("span", { class: `dot s-${a.kind === "finished" ? "passed" : a.kind === "refused" ? "failed" : "running"}`, style: a.kind === "launched" ? "animation:none" : null }),
+      h("span", null, `${role(a.type)} ${a.kind}`),
+      h("time", null, ago(a.at, now)),
+      a.kind === "finished" ? h("span", { class: "sub" }, [lasted(a.seconds), a.tool_calls !== undefined ? `${a.tool_calls} tool calls` : "", a.model].filter(Boolean).join(" · ")) : null,
+      a.summary ? h("span", { class: "sub" }, a.summary) : null))
+    : [h("div", { class: "empty" }, "Nothing in the audit log for this loop's sessions.")]));
+}
+
+let earlierOpen = null; // the user's choice, once they fold or unfold the earlier waves
+
+const FLOW = [["implement", "Implement"], ["merge", "Merge and verify"], ["spec", "Spec review"], ["quality", "Quality review"], ["decide", "Decide"]];
+
+/** The loop's own steps, the one it is at lit, and one sentence on what is happening. */
+function flow(loop, now) {
+  const at = loop.now;
+  const order = ["plan", ...FLOW.map(([id]) => id), "final", "done"];
+  const here = order.indexOf(at.step);
+  const inCycle = here >= 1 && here <= FLOW.length;
+  const step = (id, name) => {
+    const i = order.indexOf(id);
+    // Inside the cycle only the steps of this round are ticked: the cycle starts again each round.
+    const state = at.step === "done" ? "done" : i === here ? "now" : i < here && (i === 0 || inCycle || here > FLOW.length) ? "done" : "";
+    return h("span", { class: `step ${state}${at.step === "done" && id === "done" ? " last" : ""}${state === "now" && at.stopped ? " stopped" : ""}${state === "now" && at.waiting ? " waiting" : ""}` }, state === "now" ? h("span", { class: "dot" }) : state === "done" ? h("span", null, "✓") : null, name);
+  };
+  const to = () => h("span", { class: "to" }, "→");
+  $("flow").replaceChildren(
+    step("plan", "Plan"), to(),
+    h("span", { class: "cycle" },
+      FLOW.flatMap(([id, name], i) => (i === 0 ? [step(id, name)] : [to(), step(id, name)])),
+      h("span", { class: "again" }, `↻ again for each wave, and for its fixes when a review fails${loop.round !== null ? ` · round ${loop.round}` : ""}`)),
+    to(), step("final", "Final review"), to(), step("done", "Done"));
+  // A written step already names its wave.
+  const wave = at.wave === null || !inCycle || at.source.startsWith("from") ? "" : `${loop.waves[at.wave].title}. `;
+  const when = at.agent ? `${role(at.agent.type)} ${at.agent.kind} ${ago(at.agent.at, now)}` : "";
+  // Nothing launched, finished or written for two hours while the loop should be moving.
+  const quiet = !at.stopped && at.step !== "done" && loop.started && at.last_sign && now - Date.parse(at.last_sign) > 7200e3;
+  $("nowline").replaceChildren(...[h("b", null, at.step === "done" ? "Finished: " : at.waiting ? "Waiting for you: " : "Now: "), wave, at.detail,
+    when ? h("span", { class: "when" }, when) : null,
+    quiet ? h("span", { class: "quiet" }, `no sign of activity since ${ago(at.last_sign, now)}: the orchestrator may have stopped`) : null,
+    at.source ? h("span", { class: "source" }, `${at.source[0].toUpperCase()}${at.source.slice(1)}.`) : null].filter(Boolean));
+}
+
+function card(p, byId, current) {
+  const who = p.implementer && p.implementer !== "standard" ? p.implementer : "";
+  const el = h("button", { class: `card s-${p.status}${current ? " current" : ""}`, "data-id": p.id, title: p.raw || WORD[p.status], onclick: () => detail(p) },
+    h("span", { class: "head" }, h("span", { class: `dot s-${p.status}` }), h("span", { class: "id" }, p.id), h("span", { class: "who" }, who)),
+    h("span", { class: "title" }, p.title || p.raw || ""),
+    h("span", { class: "foot" },
+      p.fixes ? h("span", { class: "chip" }, `fixes ${p.fixes}`) : null,
+      Object.entries(p.stages).map(([stage, v]) => h("span", { class: `chip ${v.result}`, title: `${stage} ${v.result}, round ${v.round}` }, `${stage} ${v.result === "PASS" ? "✓" : "✗"}`))));
+  el.addEventListener("mouseenter", () => focus(p, byId));
+  el.addEventListener("focus", () => focus(p, byId));
+  el.addEventListener("mouseleave", unfocus);
+  el.addEventListener("blur", unfocus);
+  return el;
+}
+
+// ---------------------------------------------------------------- the graph
+const NODE = { w: 178, h: 46, gapX: 76, gapY: 12 };
+const svg = (tag, attrs) => {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs ?? {})) el.setAttribute(k, v);
+  return el;
+};
+
+function drawGraph(loop) {
+  const canvas = $("canvas");
+  const all = loop.waves.flatMap((w) => w.packages);
+  const byId = new Map(all.map((p) => [p.id, p]));
+  // What a package comes after: what it waits for and what it fixes.
+  const before = new Map(all.map((p) => [p.id, [...new Set([...p.blocked_by, p.fixes])].filter((id) => id && id !== p.id && byId.has(id))]));
+  const after = new Map(all.map((p) => [p.id, []]));
+  for (const [id, list] of before) for (const b of list) after.get(b).push(id);
+  // An arrow is drawn only when no longer path says the same: P1 → P3 is left out next to
+  // P1 → P2 → P3. The arrow to a fix always stays.
+  const above = new Map();
+  const aboveOf = (id) => {
+    if (!above.has(id)) {
+      above.set(id, new Set());
+      for (const b of before.get(id)) for (const a of [b, ...aboveOf(b)]) above.get(id).add(a);
+    }
+    return above.get(id);
+  };
+  const drawn = new Map(all.map((p) => [p.id, before.get(p.id).filter((b) => p.fixes === b || !before.get(p.id).some((other) => other !== b && aboveOf(other).has(b)))]));
+  const current = new Set(loop.now.packages);
+
+  // The column: one after the last package it comes after. A cycle (a plan error) stops at 0.
+  const column = new Map();
+  const walking = new Set();
+  const columnOf = (id) => {
+    if (column.has(id)) return column.get(id);
+    if (walking.has(id)) return 0;
+    walking.add(id);
+    const c = Math.max(-1, ...before.get(id).map(columnOf)) + 1;
+    walking.delete(id);
+    column.set(id, c);
+    return c;
+  };
+  const columns = [];
+  for (const p of all) (columns[columnOf(p.id)] ??= []).push(p.id);
+
+  // Inside a column, a package goes near the ones it is tied to: fewer crossing arrows.
+  const tallest = Math.max(0, ...columns.map((c) => c.length)) * (NODE.h + NODE.gapY);
+  const y = new Map();
+  const place = (ids) => {
+    const top = (tallest - ids.length * (NODE.h + NODE.gapY)) / 2;
+    ids.forEach((id, i) => y.set(id, top + i * (NODE.h + NODE.gapY)));
+  };
+  columns.forEach(place);
+  const sweep = (ids, ties) => {
+    const mean = (id) => {
+      const list = ties.get(id);
+      return list.length === 0 ? y.get(id) : list.reduce((sum, t) => sum + y.get(t), 0) / list.length;
+    };
+    const wanted = new Map(ids.map((id) => [id, mean(id)]));
+    ids.sort((a, b) => wanted.get(a) - wanted.get(b));
+    place(ids);
+  };
+  for (let pass = 0; pass < 3; pass++) {
+    for (let c = 1; c < columns.length; c++) sweep(columns[c], before);
+    for (let c = columns.length - 2; c >= 0; c--) sweep(columns[c], after);
+  }
+  const x = (id) => column.get(id) * (NODE.w + NODE.gapX);
+
+  const drawing = svg("svg");
+  const defs = svg("defs");
+  for (const kind of ["plain", "needs", "feeds"]) {
+    const marker = svg("marker", { id: `tip-${kind}`, class: kind, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto" });
+    marker.append(svg("path", { d: "M0 0L10 5L0 10z" }));
+    defs.append(marker);
+  }
+  drawing.append(defs);
+  for (const [id, list] of drawn) {
+    for (const b of list) {
+      const x1 = x(b) + NODE.w, y1 = y.get(b) + NODE.h / 2, x2 = x(id) - 2, y2 = y.get(id) + NODE.h / 2;
+      const bend = Math.max(30, (x2 - x1) / 2);
+      const path = svg("path", { d: `M${x1} ${y1}C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`, "marker-end": "url(#tip-plain)", "data-from": b, "data-to": id });
+      if (byId.get(id).fixes === b) path.classList.add("fix");
+      drawing.append(path);
+    }
+  }
+
+  const light = (id) => {
+    canvas.classList.add("focus");
+    for (const el of canvas.querySelectorAll(".node")) {
+      el.classList.toggle("self", el.dataset.id === id);
+      el.classList.toggle("needs", before.get(id).includes(el.dataset.id));
+      el.classList.toggle("feeds", after.get(id).includes(el.dataset.id));
+    }
+    for (const path of drawing.querySelectorAll("path[data-to]")) {
+      const kind = path.dataset.to === id ? "needs" : path.dataset.from === id ? "feeds" : null;
+      path.classList.toggle("needs", kind === "needs");
+      path.classList.toggle("feeds", kind === "feeds");
+      path.setAttribute("marker-end", `url(#tip-${kind ?? "plain"})`);
+    }
+  };
+  const dark = () => {
+    canvas.classList.remove("focus");
+    for (const el of canvas.querySelectorAll(".node")) el.classList.remove("self", "needs", "feeds");
+    for (const path of drawing.querySelectorAll("path[data-to]")) {
+      path.classList.remove("needs", "feeds");
+      path.setAttribute("marker-end", "url(#tip-plain)");
+    }
+  };
+  const nodes = all.map((p) => {
+    const who = p.implementer && p.implementer !== "standard" ? p.implementer : "";
+    const el = h("button", { class: `node s-${p.status}${current.has(p.id) ? " current" : ""}`, "data-id": p.id, title: `${p.title}\n${p.raw || WORD[p.status]}`, style: `left:${x(p.id)}px;top:${y.get(p.id)}px;width:${NODE.w}px;height:${NODE.h}px`, onclick: () => detail(p) },
+      h("span", { class: "head" }, h("span", { class: `dot s-${p.status}` }), h("span", { class: "id" }, p.id), h("span", { class: "who" }, who)),
+      h("span", { class: "title" }, p.title || p.raw || ""));
+    el.addEventListener("mouseenter", () => light(p.id));
+    el.addEventListener("focus", () => light(p.id));
+    el.addEventListener("mouseleave", dark);
+    el.addEventListener("blur", dark);
+    return el;
+  });
+  const width = Math.max(0, columns.length * (NODE.w + NODE.gapX) - NODE.gapX);
+  canvas.style.width = `${width}px`;
+  canvas.style.height = `${tallest}px`;
+  drawing.setAttribute("width", width);
+  drawing.setAttribute("height", tallest);
+  canvas.replaceChildren(drawing, ...nodes);
+  // Whole in the window, smaller, or full size with the part in progress brought into view.
+  const room = $("graph").clientWidth;
+  canvas.style.zoom = $("fit").checked && room > 0 && width > 0 ? Math.min(1, room / width) : 1;
+  if (!sought && room > 0) {
+    sought = true;
+    const first = all.find((p) => current.has(p.id)) ?? all.find((p) => p.status !== "passed");
+    if (first) $("graph").scrollLeft = Math.max(0, x(first.id) - (NODE.w + NODE.gapX));
+  }
+}
+let sought = false;
+$("fit").addEventListener("change", () => {
+  try {
+    localStorage.setItem("loop-view-fit", $("fit").checked ? "1" : "");
+  } catch {
+    // no storage
+  }
+  sought = false;
+  if (data) drawGraph(data);
+});
+
+// The 3D scene: its code and three.js are loaded when the tab is first opened.
+let scene3d = null;
+let loading3d = null;
+function open3d() {
+  if (scene3d || loading3d) return;
+  $("msg3d").textContent = "Loading the 3D scene…";
+  loading3d = import("/3d.js")
+    .then((module) => {
+      scene3d = module.mount($("view3d"), { onPick: detail });
+      $("msg3d").textContent = "";
+      if (data) scene3d.update(data);
+      scene3d.setActive(document.body.dataset.view === "3d");
+    })
+    .catch((e) => {
+      loading3d = null;
+      $("msg3d").textContent = `The 3D view could not start. It needs WebGL, and three.js from cdn.jsdelivr.net the first time. (${e.message})`;
+    });
+}
+$("go-now").addEventListener("click", () => scene3d?.goNow());
+$("go-all").addEventListener("click", () => scene3d?.goAll());
+
+// The 3D graph: its code and its graph library are loaded when the tab is first opened.
+let graph3d = null;
+let loadingG3 = null;
+function openG3() {
+  if (graph3d || loadingG3) return;
+  $("msgg3").textContent = "Loading the 3D graph…";
+  loadingG3 = import("/graph3d.js")
+    .then((module) => module.mount($("stage-g3"), { onPick: detail }))
+    .then((mounted) => {
+      graph3d = mounted;
+      $("msgg3").textContent = "";
+      if (data) graph3d.update(data);
+      graph3d.setActive(document.body.dataset.view === "g3");
+    })
+    .catch((e) => {
+      loadingG3 = null;
+      $("msgg3").textContent = `The 3D graph could not start. It needs WebGL, and three.js and 3d-force-graph from cdn.jsdelivr.net the first time. (${e.message})`;
+    });
+}
+$("g3-now").addEventListener("click", () => graph3d?.goNow());
+$("g3-all").addEventListener("click", () => graph3d?.goAll());
+
+function setView(view) {
+  document.body.dataset.view = view;
+  for (const tab of document.querySelectorAll(".tabs button")) tab.setAttribute("aria-selected", String(tab.dataset.view === view));
+  try {
+    localStorage.setItem("loop-view", view);
+  } catch {
+    // private window: the choice lasts until the page is closed
+  }
+  unfocus();
+  if (data) drawGraph(data); // its size is known only once it is on the page
+  if (view === "3d") open3d();
+  scene3d?.setActive(view === "3d");
+  if (view === "g3") openG3();
+  graph3d?.setActive(view === "g3");
+}
+for (const tab of document.querySelectorAll(".tabs button")) tab.addEventListener("click", () => setView(tab.dataset.view));
+
+let lit = null; // the package pointed at, while its relations are shown
+
+function focus(p, byId) {
+  const needs = new Set([...p.blocked_by, p.fixes].filter(Boolean));
+  const feeds = new Set([...byId.values()].filter((q) => q.blocked_by.includes(p.id) || q.fixes === p.id).map((q) => q.id));
+  unfocus();
+  if (needs.size + feeds.size === 0) return;
+  for (const cards of document.querySelectorAll(".cards")) cards.classList.add("focus");
+  for (const el of document.querySelectorAll(".card")) {
+    const id = el.dataset.id;
+    // The words say what the arrow means, from this package's side.
+    let words = null;
+    if (id === p.id) el.classList.add("self");
+    else if (needs.has(id)) {
+      el.classList.add("needs");
+      words = p.fixes === id ? `${p.id} fixes this` : `${p.id} waits for this`;
+    } else if (feeds.has(id)) {
+      el.classList.add("feeds");
+      words = byId.get(id).fixes === p.id ? `fixes ${p.id}` : `waits for ${p.id}`;
+    }
+    if (words) el.append(h("span", { class: "rel" }, words));
+  }
+  lit = p.id;
+  arrows();
+}
+
+function unfocus() {
+  lit = null;
+  for (const cards of document.querySelectorAll(".cards")) cards.classList.remove("focus");
+  for (const el of document.querySelectorAll(".card")) el.classList.remove("self", "needs", "feeds");
+  for (const el of document.querySelectorAll(".card .rel")) el.remove();
+  $("arrows").replaceChildren();
+}
+
+/** Where the line between two boxes' centres leaves the box `r`. */
+function edge(r, toward) {
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const dx = toward.x - cx, dy = toward.y - cy;
+  if (dx === 0 && dy === 0) return { x: cx, y: cy };
+  const k = Math.min(dx === 0 ? Infinity : r.width / 2 / Math.abs(dx), dy === 0 ? Infinity : r.height / 2 / Math.abs(dy));
+  return { x: cx + dx * k, y: cy + dy * k };
+}
+
+/** One arrow per relation of the lit package, from the package done first to the one that waits. */
+function arrows() {
+  const group = $("arrows");
+  group.replaceChildren();
+  const self = lit && document.querySelector(".card.self");
+  if (!self) return;
+  const centre = (r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+  for (const el of document.querySelectorAll(".card.needs, .card.feeds")) {
+    const kind = el.classList.contains("needs") ? "needs" : "feeds";
+    const [from, to] = kind === "needs" ? [el, self] : [self, el];
+    const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
+    if (a.width === 0 || b.width === 0) continue; // inside the folded earlier waves
+    const start = edge(a, centre(b)), end = edge(b, centre(a));
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("class", kind);
+    path.setAttribute("d", `M${start.x} ${start.y}L${end.x} ${end.y}`);
+    path.setAttribute("marker-end", `url(#head-${kind})`);
+    group.append(path);
+  }
+}
+addEventListener("scroll", arrows, { passive: true });
+addEventListener("resize", arrows);
+
+function detail(p) {
+  const line = (label, value) => (value === null || value === undefined || value === "" || (Array.isArray(value) && value.length === 0) ? [] : [h("dt", null, label), h("dd", null, value)]);
+  const reviews = Object.entries(p.stages).map(([stage, v]) => `${stage} ${v.result} (round ${v.round}${v.findings.length ? `: ${v.findings.join(", ")}` : ""})`).join("; ");
+  const feeds = data.waves.flatMap((w) => w.packages).filter((q) => q.blocked_by.includes(p.id)).map((q) => q.id);
+  const fixedBy = data.waves.flatMap((w) => w.packages).filter((q) => q.fixes === p.id).map((q) => q.id);
+  $("sheet").replaceChildren(
+    h("button", { class: "close", onclick: () => $("detail").close() }, "Close"),
+    h("h2", null, h("span", { class: "mono" }, p.id), p.title ? ` ${p.title}` : ""),
+    h("div", { class: `statusline s-${p.status}` }, h("span", { class: `dot s-${p.status}` }), WORD[p.status]),
+    h("dl", null,
+      line("State says", p.assumed ? `${p.raw || "nothing: it is not in the tables"} (shown as passed: the final review passed)` : p.raw),
+      line("Reviews", reviews),
+      line("Implementer", p.agent_type ?? p.implementer),
+      line("Fixes", p.fixes),
+      line("Fixed by", fixedBy.join(", ")),
+      line("Waits for", p.blocked_by.join(", ")),
+      line("Waited by", feeds.join(", ")),
+      line("Extra reviews", p.review.join(", ")),
+      line("Branch", p.branch && h("code", null, p.branch)),
+      line("Worktree", p.worktree && h("code", null, p.worktree)),
+      line("Base", p.base && h("code", null, p.base)),
+      line("Agent", p.agent && h("code", null, p.agent)),
+      line("Last commit", p.commit),
+      line("Owns", p.touches.length ? h("code", null, p.touches.join("\n")) : null),
+      p.in_plan ? [] : line("Note", "This package is in the state file and not in the plan's package list.")));
+  for (const code of $("sheet").querySelectorAll("dd code")) code.style.whiteSpace = "pre-wrap";
+  $("detail").showModal();
+}
+$("detail").addEventListener("click", (e) => e.target === $("detail") && $("detail").close());
+
+async function refreshLoops() {
+  const { loops } = await (await fetch("/api/loops")).json();
+  const select = $("loops");
+  const wanted = decodeURIComponent(location.hash.slice(1));
+  if (!loops.some((l) => l.id === current)) current = loops.find((l) => l.id === wanted)?.id ?? loops[0]?.id ?? null;
+  select.hidden = loops.length < 2;
+  select.replaceChildren(...loops.map((l) => h("option", { value: l.id, selected: l.id === current }, `${l.title} (${l.counts.passed}/${l.counts.total})`)));
+  if (loops.length === 0) {
+    $("phase").hidden = false;
+    $("phase").textContent = "No loop found";
+    $("waves").replaceChildren(h("div", { class: "blank" }, "No <plan>.loop/state.md under this folder. Start the viewer with the path of a plan."));
+  }
+}
+$("loops").addEventListener("change", (e) => {
+  current = e.target.value;
+  location.hash = encodeURIComponent(current);
+  shown = "";
+  scrolled = false;
+  sought = false;
+  refresh();
+});
+
+let lost = false;
+async function refresh() {
+  try {
+    if (current === null) await refreshLoops();
+    if (current === null) return;
+    const res = await fetch(`/api/loop?id=${encodeURIComponent(current)}`);
+    if (res.status === 404) {
+      current = null;
+      return;
+    }
+    const text = await res.text();
+    lost = false;
+    // The page is redrawn when the loop changed, and once a minute for the "ago" times.
+    const key = text.replace(/"time":"[^"]*"/, `"time":"${new Date().toISOString().slice(0, 16)}"`);
+    if (key === shown) return;
+    shown = key;
+    if (!$("detail").open) render(JSON.parse(text));
+    else shown = "";
+  } catch {
+    if (!lost) {
+      lost = true;
+      $("phase").className = "phase failed";
+      $("phase").hidden = false;
+      $("phase").textContent = "The viewer stopped answering";
+    }
+  }
+}
+let startView = "waves";
+try {
+  startView = ["graph", "3d", "g3"].includes(localStorage.getItem("loop-view")) ? localStorage.getItem("loop-view") : "waves";
+  $("fit").checked = localStorage.getItem("loop-view-fit") === "1";
+} catch {
+  // no storage
+}
+setView(startView);
+refreshLoops().then(refresh);
+setInterval(refresh, 2000);
+setInterval(() => refreshLoops().catch(() => {}), 20000);
+</script>
+</body>
+</html>

@@ -1,0 +1,1651 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loop flow</title>
+<link rel="stylesheet" href="/vendor/react-flow.css">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f3f4f7; --panel: #ffffff; --line: #d5d9e0; --text: #1b2230; --soft: #5d6778; --dot: #dfe3ea;
+    --agent: #2f6fdb; --human: #b25a00; --now: #d99a00; --done: #1f9d5b; --loop: #7a55c7; --arrow: #8a93a3;
+    --skill: #0f8a8a; --sub: #5d6778; --bad: #d1453b;
+    --mono: ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117; --panel: #161b24; --line: #2b3342; --text: #e6ebf3; --soft: #97a1b3; --dot: #1d2430;
+      --agent: #6ea8ff; --human: #ffa94d; --now: #ffc53d; --done: #3fcf8e; --loop: #b197fc; --arrow: #6c7689;
+      --skill: #4fd1c5; --sub: #97a1b3; --bad: #ff7b72;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; display: flex; flex-direction: column; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 5px 11px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--agent); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--agent); border-color: var(--agent); color: #fff; font-weight: 600; }
+  @media (prefers-color-scheme: dark) { button.primary { color: #06101f; } }
+  button.danger { color: var(--bad); }
+  input, select, textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; width: 100%; }
+  input:focus, select:focus, textarea:focus { outline: 2px solid var(--agent); outline-offset: -1px; }
+  input.bad { outline: 2px solid var(--bad); outline-offset: -1px; }
+  textarea { resize: vertical; min-height: 96px; }
+  code, .mono { font-family: var(--mono); font-size: 12.5px; }
+  .k { color: var(--soft); }
+  [hidden] { display: none !important; }
+
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 34vw; }
+  .modes { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .modes button { border: 0; border-radius: 0; padding: 5px 14px; background: transparent; }
+  .modes button.on { background: var(--agent); color: #fff; font-weight: 600; }
+  @media (prefers-color-scheme: dark) { .modes button.on { color: #06101f; } }
+  .grow { flex: 1; }
+  #saved { color: var(--soft); font-size: 13px; }
+  #saved.dirty { color: var(--now); }
+  #edit { display: flex; gap: 8px; }
+  #design { display: flex; align-items: center; gap: 10px; padding: 7px 16px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 14px; flex-wrap: wrap; position: relative; overflow: hidden; }
+  #dstate { display: inline-flex; align-items: center; gap: 8px; }
+  #dstate .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--agent); animation: pulse 1.1s ease-in-out infinite; }
+  #dstate .tick { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--done); color: #fff; font-size: 13px; font-weight: 700; }
+  #dstate.ready b { color: var(--done); }
+  #dstate.yours { color: var(--now); }
+  #versions { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  #versions .k { margin-right: 3px; }
+  #versions select { padding: 3px 8px; border-radius: 8px; font-size: 12.5px; max-width: 420px; }
+  @keyframes pulse { 0%, 100% { transform: scale(.7); opacity: .5; } 50% { transform: scale(1.25); opacity: 1; } }
+  @keyframes tickpop { 0% { transform: scale(0) rotate(-40deg); } 60% { transform: scale(1.5) rotate(8deg); } 100% { transform: scale(1); } }
+  @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+  @keyframes pop { 0% { transform: scale(.4); opacity: 0; } 55% { transform: scale(1.12); opacity: 1; } 78% { transform: scale(.97); } 100% { transform: scale(1); } }
+  @keyframes halo { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--agent) 65%, transparent); } 100% { box-shadow: 0 0 0 22px color-mix(in srgb, var(--agent) 0%, transparent); } }
+  @keyframes trace { from { stroke-dashoffset: 1500; } to { stroke-dashoffset: 0; } }
+  @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes bloom { 0% { opacity: 0; transform: scale(.94); } 100% { opacity: 1; transform: scale(1); } }
+  #design.done::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--done) 28%, transparent), transparent); animation: sweep 1.1s ease-out both; pointer-events: none; }
+  #design.done .tick { animation: tickpop .6s cubic-bezier(.2, .9, .3, 1.4) both; }
+  .step.born { animation: pop .65s cubic-bezier(.2, .9, .3, 1.2) both, halo .9s ease-out both; }
+  .loop.born { animation: bloom .7s ease-out both; }
+  .end.born { animation: pop .6s both; }
+  .react-flow__edge.born .react-flow__edge-path { stroke: var(--agent); stroke-width: 2.4; stroke-dasharray: 1500; animation: trace .75s ease-out both; }
+  .react-flow__edge.born .react-flow__edge-textwrapper, .react-flow__edge.born .react-flow__edge-text, .react-flow__edge.born .react-flow__edge-textbg { animation: fadein .4s .35s both; }
+  @media (prefers-reduced-motion: reduce) { .step.born, .loop.born, .end.born, .react-flow__edge.born .react-flow__edge-path, #design.done::after, #design.done .tick, #dstate .dot { animation: none; } }
+  #status { padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 14.5px; }
+  #status:empty { display: none; }
+  #status b { color: var(--now); }
+  #status.human b { color: var(--human); }
+  #status.over b { color: var(--done); }
+  #problems { max-height: 112px; overflow: auto; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 13px; }
+  #problems:empty { display: none; }
+  #problems div { padding: 4px 16px 4px 30px; color: var(--bad); position: relative; }
+  #problems div::before { content: "●"; position: absolute; left: 16px; font-size: 9px; top: 8px; }
+  #problems div.warn { color: var(--soft); }
+  #problems div.todo { color: var(--human); }
+  #problems div.todo::before { content: "○"; }
+  #problems div[data-step], #problems div[data-loop] { cursor: pointer; }
+  #problems div[data-step]:hover, #problems div[data-loop]:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
+  #problems b { font-family: var(--mono, ui-monospace, monospace); font-weight: 600; }
+
+  main { flex: 1; min-height: 0; display: flex; }
+  #palette { width: 172px; padding: 12px; border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; gap: 7px; overflow: auto; }
+  #palette h2, aside h2 { margin: 6px 0 2px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--soft); }
+  #palette button { text-align: left; display: flex; align-items: center; gap: 8px; }
+  #palette i { width: 12px; height: 12px; border-radius: 3px; border: 2px solid; flex: none; }
+  #palette p { margin: 8px 0 0; font-size: 12px; color: var(--soft); }
+  #stage { flex: 1; min-width: 0; position: relative; overflow: hidden; }
+  #tools { z-index: 5; position: absolute; left: 12px; bottom: 12px; display: flex; gap: 6px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 5px; }
+  #tools button { padding: 3px 9px; }
+  #tools button.on { background: var(--agent); border-color: var(--agent); color: #fff; }
+  @media (prefers-color-scheme: dark) { #tools button.on { color: #06101f; } }
+  #stage.area .react-flow__pane { cursor: crosshair; }
+  #area { position: absolute; z-index: 6; border: 1.5px dashed var(--agent); background: color-mix(in srgb, var(--agent) 12%, transparent); border-radius: 4px; pointer-events: none; }
+  #send { white-space: nowrap; }
+  #note { position: absolute; z-index: 8; }
+  #note > button { box-shadow: 0 2px 10px rgba(0, 0, 0, .18); border-color: var(--agent); white-space: nowrap; }
+  #noteForm { width: 280px; background: var(--panel); border: 1px solid var(--agent); border-radius: 10px; padding: 9px; box-shadow: 0 4px 18px rgba(0, 0, 0, .22); display: flex; flex-direction: column; gap: 7px; }
+  #noteAbout { color: var(--soft); font-size: 12.5px; }
+  #noteText { width: 100%; min-height: 62px; resize: vertical; background: transparent; border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; }
+  #noteForm .buttons { display: flex; gap: 6px; justify-content: flex-end; }
+  .react-flow__node .pin { position: relative; }
+  .react-flow__node .pin:hover::after { content: attr(data-text); position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); width: max-content; max-width: 260px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; font: 400 13px/1.4 system-ui, sans-serif; color: var(--text); background: var(--panel); border: 1px solid var(--now); border-radius: 8px; padding: 7px 10px; box-shadow: 0 4px 16px rgba(0, 0, 0, .25); pointer-events: none; }
+  .react-flow__node:has(.pin:hover) { z-index: 1000 !important; }
+  .pin { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--now); color: #231a00; font: 700 12px/22px system-ui, sans-serif; text-align: center; box-shadow: 0 1px 5px rgba(0, 0, 0, .3); cursor: pointer; }
+  #tools span { min-width: 44px; text-align: center; color: var(--soft); font-size: 12.5px; }
+  #legend { z-index: 5; position: absolute; right: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 6px 10px; font-size: 12px; color: var(--soft); max-width: 60%; }
+  #legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; border: 2px solid; }
+  #empty { z-index: 4; position: absolute; inset: 0; display: grid; place-items: center; color: var(--soft); pointer-events: none; text-align: center; padding: 20px; }
+  aside { width: 360px; border-left: 1px solid var(--line); background: var(--panel); overflow: auto; }
+  aside section { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  aside label { display: block; margin: 10px 0 3px; font-size: 12.5px; color: var(--soft); }
+  aside p { margin: 0 0 8px; }
+  .row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+  .row button { padding: 5px 9px; flex: none; }
+  .row input, .row select { flex: 1; min-width: 0; width: auto; }
+  .row .to { flex: 1.2; }
+  .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .checks label { display: flex; gap: 7px; align-items: center; margin: 3px 0; color: var(--text); font-size: 13.5px; }
+  .checks input { width: auto; }
+  ol.history { list-style: none; margin: 0; padding: 0; }
+  ol.history li { padding: 7px 14px; border-bottom: 1px solid var(--line); cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
+  ol.history li:hover { background: color-mix(in srgb, var(--agent) 8%, transparent); }
+  ol.history .n { color: var(--soft); font-family: var(--mono); min-width: 22px; }
+  ol.history .o { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--done); white-space: nowrap; }
+  ol.history li.current .o { color: var(--now); }
+  pre { margin: 8px 0 0; padding: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflow: auto; font: 12.5px/1.45 var(--mono); }
+  @media (max-width: 900px) { main { flex-direction: column; } aside, #palette { width: auto; border: 0; border-top: 1px solid var(--line); } #palette { flex-direction: row; flex-wrap: wrap; } #stage { min-height: 60vh; } }
+
+  /* The canvas: React Flow draws it, these are the page's own shapes on it. */
+  #canvas { position: absolute; inset: 0; }
+  .react-flow { --xy-background-color: transparent; --xy-background-pattern-dots-color: var(--dot); --xy-attribution-background-color: transparent; font: 12px system-ui, sans-serif; }
+  .react-flow__attribution a { color: var(--soft); }
+  .react-flow__node { cursor: pointer; }
+  .step { width: 100%; height: 100%; position: relative; background: var(--panel); border: 1.5px solid var(--agent); border-radius: 10px; padding: 9px 14px; color: var(--text); }
+  .step.human { border-color: var(--human); border-radius: 33px; padding-left: 22px; }
+  .step.skill { border-color: var(--skill); }
+  .step.command, .step.wait { border-color: var(--sub); }
+  .step.each { border-style: double; border-width: 3px; }
+  .step .stage { position: absolute; left: 2px; bottom: -17px; font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase; color: var(--soft); white-space: nowrap; }
+  #status .stages { color: var(--soft); margin-right: 8px; } #status .stages b { color: var(--text); }
+  .step.flow { border: 2px dotted var(--sub); }
+  .step.parallel { background: color-mix(in srgb, var(--agent) 6%, var(--panel)); padding: 6px 12px; }
+  .step.ran { border-width: 2.5px; }
+  .step.here { border-color: var(--now); border-width: 3.5px; }
+  .step.wrong { border-color: var(--bad); }
+  .step.picked { box-shadow: 0 0 0 2px var(--agent), 0 0 12px color-mix(in srgb, var(--agent) 55%, transparent); }
+  .step .id { font: 600 14px/20px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .step .who { color: var(--soft); line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .step .tag { color: var(--soft); font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; }
+  .step .tag.corner { position: absolute; right: 12px; top: 6px; }
+  .step .count { position: absolute; right: 14px; bottom: 7px; color: var(--done); font-weight: 600; }
+  .step.parallel .count { bottom: auto; top: 8px; }
+  .branch { position: absolute; left: 10px; right: 10px; height: 40px; background: var(--panel); border: 1.2px solid var(--agent); border-radius: 8px; padding: 3px 9px; }
+  .branch.picked { border-width: 2.6px; padding: 1.6px 7.6px; }
+  .branch b { display: block; font: 600 12px/17px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .branch span { display: block; color: var(--soft); font-size: 11px; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill { position: absolute; top: -10px; height: 18px; line-height: 18px; padding: 0 9px; border-radius: 9px; font-size: 10px; font-weight: 700; background: var(--now); color: #1b1400; }
+  .pill.now { right: 8px; }
+  .pill.start { left: 10px; background: var(--text); color: var(--panel); }
+  .dangling { position: absolute; left: calc(100% + 13px); transform: translateY(-50%); color: var(--bad); white-space: nowrap; }
+  .loop { width: 100%; height: 100%; border: 1.5px dashed var(--loop); border-radius: 14px; background: color-mix(in srgb, var(--loop) 7%, transparent); }
+  .loop.picked { border-width: 3px; }
+  .loop-label { position: absolute; left: 12px; top: 4px; color: var(--loop); font-weight: 600; pointer-events: all; cursor: pointer; white-space: nowrap; }
+  .design .loop-label { cursor: grab; }
+  .end { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--text); background: var(--panel); display: grid; place-items: center; position: relative; }
+  .end i { width: 14px; height: 14px; border-radius: 50%; background: var(--text); }
+  .end span { position: absolute; top: -21px; left: 50%; transform: translateX(-50%); color: var(--soft); }
+  .end.here { border-color: var(--done); }
+  .end.here i { background: var(--done); }
+  .react-flow__handle { width: 13px; height: 13px; min-width: 0; min-height: 0; background: var(--panel); border: 1.6px solid var(--arrow); }
+  .react-flow__handle.in { opacity: 0; pointer-events: none; width: 2px; height: 2px; }
+  .react-flow__handle.add { width: 15px; height: 15px; border-style: dashed; display: grid; place-items: center; color: var(--soft); font-size: 12px; line-height: 1; }
+  .react-flow__handle.out:hover { background: var(--agent); border-color: var(--agent); color: #fff; }
+  .react-flow__handle.then { border-color: var(--loop); pointer-events: all; }
+  .run .react-flow__handle { opacity: 0; pointer-events: none; }
+  .connecting .react-flow__node:hover .step, .connecting .react-flow__node:hover .end { box-shadow: 0 0 0 3px var(--agent); }
+  .react-flow__edge-path { stroke: var(--arrow); stroke-width: 1.6; }
+  .react-flow__edge.repeat .react-flow__edge-path { stroke: var(--loop); }
+  .react-flow__edge.limit .react-flow__edge-path { stroke: var(--loop); stroke-dasharray: 3 4; }
+  .react-flow__edge.taken .react-flow__edge-path { stroke: var(--done); stroke-width: 2.3; }
+  .react-flow__edge.picked .react-flow__edge-path { stroke: var(--agent); stroke-width: 3; }
+  .react-flow__edge-text { fill: var(--text); font-size: 12px; }
+  .react-flow__edge.repeat .react-flow__edge-text, .react-flow__edge.limit .react-flow__edge-text { fill: var(--loop); }
+  .react-flow__edge-textbg { fill: var(--panel); }
+  .react-flow__connection-path { stroke: var(--agent); stroke-width: 2; stroke-dasharray: 5 4; }
+  #home { color: var(--soft); text-decoration: none; font-size: 13px; padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
+  #home:hover { color: var(--text); background: var(--bg); }
+</style>
+</head>
+<body>
+<header>
+  <a id="home" href="/" title="Every flow of this machine">‹ Flows</a>
+  <h1 id="name">Loop flow</h1>
+  <div class="modes" id="modes"><button data-mode="run">Run</button><button data-mode="design">Design</button></div>
+  <span class="grow"></span>
+  <span id="saved"></span>
+  <button id="send" title="Hands your notes, or what is picked, to the agent's session: it reads them with the command copied to the clipboard" disabled>Send to session</button>
+  <span id="edit" hidden>
+    <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
+    <button id="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+    <button id="reload" hidden title="Drops your changes that are not saved and shows the flow as the file has it now">Load the file's flow</button>
+    <button id="save" class="primary" title="Save to the flow file (Ctrl+S)">Save</button>
+  </span>
+</header>
+<div id="design" hidden><span id="dstate"></span><span class="grow"></span><span id="versions"></span></div>
+<div id="status"></div>
+<div id="problems"></div>
+<main>
+  <div id="palette" hidden>
+    <h2>Add a step</h2>
+    <button data-add="agent"><i style="border-color: var(--agent)"></i>Agent</button>
+    <button data-add="human"><i style="border-color: var(--human); border-radius: 7px"></i>You</button>
+    <button data-add="parallel"><i style="border-color: var(--agent); background: color-mix(in srgb, var(--agent) 25%, transparent)"></i>Agents at once</button>
+    <button data-add="each" title="One agent for each item of a list a step before wrote"><i style="border-color: var(--agent); border-style: double; border-width: 3px"></i>Agent per item</button>
+    <button data-add="command" title="A command the flow runs itself: tests, a build"><i style="border-color: var(--sub)"></i>Command</button>
+    <button data-add="wait" title="Waits for something outside the flow: CI, an approval"><i style="border-color: var(--sub); border-radius: 50%"></i>Wait</button>
+    <button data-add="skill"><i style="border-color: var(--skill)"></i>Skill</button>
+    <button data-add="flow"><i style="border-color: var(--sub); border-style: dotted"></i>Another flow</button>
+    <h2>Repeat</h2>
+    <button data-add="loop"><i style="border-color: var(--loop); border-style: dashed"></i>Loop</button>
+    <p>Drag from a step's dot to another step to connect them. Dropped on the empty canvas, it makes a new step. Shift-click picks several steps, Shift-drag picks an area: <b>Loop</b> then wraps them, <b>Add a note</b> says what you want there, and <b>Send to session</b> hands your notes to the agent.</p>
+  </div>
+  <div id="stage">
+    <div id="canvas"></div>
+    <div id="empty" hidden></div>
+    <div id="tools"><button data-tool="out" title="Zoom out">−</button><span id="zoom">100%</span><button data-tool="in" title="Zoom in">+</button><button data-tool="fit" title="Show the whole flow">Fit</button><button data-tool="tidy" title="Arrange the steps in the order the flow runs" hidden>Tidy</button><button data-tool="area" title="Pick every step in an area: drag on the canvas (or Shift-drag at any time)">Pick area</button></div>
+    <div id="area" hidden></div>
+    <div id="note" hidden>
+      <button id="noteOpen" title="Write a note on what is picked, for the agent's session">✎ Add a note</button>
+      <div id="noteForm" hidden>
+        <div id="noteAbout"></div>
+        <textarea id="noteText" placeholder="What should change here?"></textarea>
+        <div class="buttons"><button id="noteDel" class="danger">Delete</button><button id="noteCancel">Cancel</button><button id="noteAdd" class="primary" title="Enter">Add note</button></div>
+      </div>
+    </div>
+    <div id="legend">
+      <span><i style="border-color: var(--agent)"></i>agent</span>
+      <span><i style="border-color: var(--human); border-radius: 6px"></i>you</span>
+      <span><i style="border-color: var(--skill)"></i>skill</span>
+      <span><i style="border-color: var(--loop); border-style: dashed"></i>loop</span>
+      <span id="legendRun"><i style="border-color: var(--now)"></i>now <i style="border-color: var(--done); margin-left: 8px"></i>taken</span>
+    </div>
+  </div>
+  <aside id="side"></aside>
+</main>
+<datalist id="agents"></datalist>
+<datalist id="skills"></datalist>
+<script src="/vendor/react-flow.js"></script>
+<script>
+const KEY = "__LOOP_FLOW_KEY__";
+const W = 196, H = 66, GAP_X = 130, GAP_Y = 50, BRANCH = 40;
+const NAME = /^[a-z][a-z0-9-]*$/;
+const $ = (id) => document.getElementById(id);
+const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const clone = (value) => JSON.parse(JSON.stringify(value));
+const short = (text, n) => (String(text).length > n ? String(text).slice(0, n - 1) + "…" : String(text));
+
+let server = null;        // what the viewer last answered
+let seen = "";            // the same, as text, to notice a change
+let flow = null;          // the flow on the page: the file's, or the one being drawn
+let onDisk = "";          // the file's flow, as text
+let problems = { errors: [], warnings: [] };
+let mode = "run";
+let picked = null;        // { type: "step" | "loop", id }
+let many = new Set();     // steps picked together with shift
+let dirty = false;
+let kept = "";            // the flow at the last recorded change
+let past = [], future = [];
+let pickedEdge = null;    // the arrow picked: { from, outcome } or { loop }
+let shownResult = null;
+let fitted = false;
+let rf = null;            // React Flow, once the canvas is on the page
+let paint = null;         // draws the canvas again from the flow
+let moving = false;       // a step is being dragged
+let area = false;         // dragging on the canvas picks an area
+let areaDone = 0;         // when an area was last picked: the click that ends the drag is not a click on the canvas
+let notes = [];           // your notes on parts of the flow, not sent yet: { text, steps, loops, arrow, at: [x, y] }
+let composer = null;      // the note box, when it is on the page: { x, y, at, edit, open }
+let sentNote = "";        // what "Send to session" last said
+let hidden = new Set();   // parts of the flow that wait for their turn to appear: "s:<step>", "e:<edge>", "l:<loop>"
+let born = new Set();     // parts that have just appeared, while their effect plays
+let staging = 0;          // the appearing under way: a newer one drops the timers of an older one
+let wasReady = null;      // whether the design was ready at the last look, to notice the moment it becomes so
+let shownVersions = "";   // the list of versions as it is on the page, written again only when it changes
+let conflict = false;     // the file changed while the page holds changes that are not saved
+
+// ---------------------------------------------------------------- the flow, as the page holds it
+
+/** The page keeps every step's ways out in "outcomes"; a file's "next" is the outcome "done". */
+function fromFile(written) {
+  const made = clone(written);
+  made.steps = made.steps && typeof made.steps === "object" ? made.steps : {};
+  made.loops = made.loops && typeof made.loops === "object" ? made.loops : {};
+  for (const step of Object.values(made.steps)) {
+    if (typeof step.next === "string" && !step.outcomes) step.outcomes = { done: step.next };
+    delete step.next;
+    step.outcomes ??= {};
+  }
+  return made;
+}
+
+function toFile(held) {
+  const made = clone(held);
+  const branches = groups(made);
+  for (const [id, step] of Object.entries(made.steps)) {
+    const names = Object.keys(step.outcomes ?? {});
+    if (branches[id] || names.length === 0) delete step.outcomes;
+    else if (names.length === 1 && names[0] === "done") { step.next = step.outcomes.done; delete step.outcomes; }
+    if (Array.isArray(step.reads) && step.reads.length === 0) delete step.reads;
+    for (const key of ["model", "plan"]) if (step[key] === "") delete step[key];
+  }
+  if (Object.keys(made.loops).length === 0) delete made.loops;
+  if (made.layout && Object.keys(made.layout).length === 0) delete made.layout;
+  return made;
+}
+
+const kindOf = (step) => (step.human === true ? "human" : Array.isArray(step.parallel) ? "parallel" : typeof step.skill === "string" ? "skill" : typeof step.flow === "string" ? "flow" : typeof step.each === "string" ? "each" : typeof step.command === "string" ? "command" : typeof step.wait === "string" ? "wait" : "agent");
+const stagesOf = () => [...new Set(tops().map((id) => flow.steps[id].stage).filter(Boolean))];
+function groups(held = flow) {
+  const of = {};
+  for (const [id, step] of Object.entries(held.steps)) if (Array.isArray(step.parallel)) for (const branch of step.parallel) of[branch] ??= id;
+  return of;
+}
+const tops = () => { const of = groups(); return Object.keys(flow.steps).filter((id) => !of[id]); };
+const loopsAround = (step) => Object.entries(flow.loops).filter(([, l]) => (l.steps ?? []).includes(step)).sort(([, a], [, b]) => a.steps.length - b.steps.length).map(([id]) => id);
+const repeated = (from, to) => loopsAround(to).find((id) => flow.loops[id].steps[0] === to && flow.loops[id].steps.includes(from));
+// Where a step's agent runs and on which model, for the graph: "agy · Gemini 4 Argon (high)".
+const modelName = (m) => {
+  const g = /^gemini-(\d+(?:\.\d+)?)-([a-z]+)(?:-([a-z]+))?$/.exec(m || "");
+  if (g) return `Gemini ${g[1]} ${g[2][0].toUpperCase()}${g[2].slice(1)}${g[3] ? ` (${g[3]})` : ""}`;
+  const c = /^claude-([a-z]+)-(\d+)-(\d+)(?:-([a-z]+))?$/.exec(m || "");
+  if (c) return `Claude ${c[1][0].toUpperCase()}${c[1].slice(1)} ${c[2]}.${c[3]}${c[4] ? ` (${c[4]})` : ""}`;
+  return m || "";
+};
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+// A harness model id often ends with its reasoning effort (agy: "claude-opus-5-5-high").
+const splitModel = (m) => {
+  const at = (m || "").lastIndexOf("-"), tail = at > 0 ? m.slice(at + 1) : "";
+  return EFFORTS.includes(tail) ? { base: m.slice(0, at), effort: tail } : { base: m || "", effort: "" };
+};
+// Claude Code and Codex take the reasoning effort as a flag; agy has it at the end of the model id.
+const EFFORT_FLAG = { claude: "--effort", codex: "--effort" };
+const effortOf = (run) => {
+  const flag = EFFORT_FLAG[run?.harness];
+  if (!flag) return splitModel(run?.model);
+  const args = run?.args ?? [], at = args.indexOf(flag);
+  return { base: run?.model ?? "", effort: at >= 0 ? args[at + 1] ?? "" : "" };
+};
+const runFields = (step) => {
+  const { base, effort } = effortOf(step.run);
+  return `<label>Harness</label><input data-f="run.harness" value="${esc(step.run?.harness ?? "")}" spellcheck="false" placeholder="agy, claude, cursor, codex">`
+    + `<label>Model</label><input data-f="run.base" value="${esc(base)}" spellcheck="false" placeholder="claude-opus-5-5, gemini-4-neon">`
+    + `<label>Reasoning effort</label><select data-f="run.effort"><option value="">the model's default</option>${EFFORTS.map((e) => `<option value="${e}"${e === effort ? " selected" : ""}>${e}</option>`).join("")}</select>`
+    + `<p class="k">Runs as a session of this harness in a herdr pane, on ${esc(step.run?.model || "its default model")}.</p>`;
+};
+const runTag = (step) => {
+  if (!step.run) return step.model ? ` · ${step.model}` : "";
+  const flag = EFFORT_FLAG[step.run.harness], { effort } = effortOf(step.run);
+  const name = step.run.model ? ` ${modelName(step.run.model)}` : "";
+  return ` · ${step.run.harness ?? "?"}${name}${flag && effort ? ` (${effort})` : ""}`;
+};
+const who = (step) => ({ human: "you", agent: (step.agent || "which agent?") + runTag(step), parallel: "at the same time", skill: step.skill || "which skill?", flow: step.flow || "which flow?", each: `${step.agent || "which agent?"}${runTag(step)} × each of ${step.each || "?"}`, command: step.command || "which command?", wait: step.wait || "wait for what?" })[kindOf(step)];
+
+function fresh(base) {
+  let n = 1, id = base;
+  while (flow.steps[id] || flow.loops[id] || id === "end") id = `${base}-${++n}`;
+  return id;
+}
+
+// ---------------------------------------------------------------- where things are
+
+const heightOf = (id) => {
+  const step = flow.steps[id];
+  if (Array.isArray(step.parallel)) return 52 + step.parallel.length * (BRANCH + 8);
+  return Math.max(H, 28 + Object.keys(step.outcomes ?? {}).length * 22);
+};
+
+/** The box of each loop around its steps, the widest first. */
+function frames(box) {
+  return Object.entries(flow.loops).map(([id, loop]) => {
+    const spots = (loop.steps ?? []).map((s) => box[s]).filter(Boolean);
+    if (spots.length === 0) return null;
+    const inner = Object.values(flow.loops).filter((other) => other !== loop && (other.steps ?? []).length < loop.steps.length && other.steps.every((s) => loop.steps.includes(s))).length;
+    const pad = 18 + inner * 30;
+    const x = Math.min(...spots.map((s) => s.x)) - pad, y = Math.min(...spots.map((s) => s.y)) - pad - 20;
+    return { id, x, y, w: Math.max(...spots.map((s) => s.x + s.w)) + pad - x, h: Math.max(...spots.map((s) => s.y + s.h)) + pad - y, size: loop.steps.length };
+  }).filter(Boolean).sort((a, b) => b.size - a.size);
+}
+
+/**
+ * Columns in the order the flow runs. The longest way from the start to the end is one straight row;
+ * the other steps go above and below it, and never inside the box of a loop they are not part of.
+ */
+function tidy() {
+  const ids = tops();
+  const out = (id) => Object.values(flow.steps[id].outcomes ?? {}).filter((to) => ids.includes(to));
+  const mark = {}, back = new Set();
+  const walk = (id) => {
+    mark[id] = 1;
+    for (const to of out(id)) {
+      if (mark[to] === 1) back.add(`${id}>${to}`);
+      else if (!mark[to]) walk(to);
+    }
+    mark[id] = 2;
+  };
+  if (ids.includes(flow.start)) walk(flow.start);
+  for (const id of ids) if (!mark[id]) walk(id);
+  const ahead = (id) => out(id).filter((to) => !back.has(`${id}>${to}`));
+  const column = Object.fromEntries(ids.map((id) => [id, 0]));
+  for (let pass = 0; pass < ids.length; pass++) for (const id of ids) for (const to of ahead(id)) if (column[to] < column[id] + 1) column[to] = column[id] + 1;
+  const columns = [];
+  for (const id of ids) (columns[column[id]] ??= []).push(id);
+  // The main row: the longest way forward from the start.
+  const far = {}, then = {};
+  const reach = (id) => {
+    if (far[id] !== undefined) return far[id];
+    far[id] = 0;
+    let most = 0;
+    for (const to of ahead(id)) { const d = 1 + reach(to); if (d > most) { most = d; then[id] = to; } }
+    return (far[id] = most);
+  };
+  const main = new Set();
+  for (let id = ids.includes(flow.start) ? flow.start : ids[0]; id && !main.has(id); id = (reach(id), then[id])) main.add(id);
+  const box = {};
+  columns.forEach((members, c) => {
+    const x = Math.round(c * (W + GAP_X));
+    const spine = (members ?? []).find((id) => main.has(id));
+    const rest = (members ?? []).filter((id) => id !== spine);
+    let up = 0, down = 0;
+    if (spine) { const h = heightOf(spine); box[spine] = { x, y: -h / 2, w: W, h, c }; up = -h / 2 - GAP_Y; down = h / 2 + GAP_Y; }
+    else { const all = rest.reduce((sum, id) => sum + heightOf(id), 0) + (rest.length - 1) * GAP_Y; up = down = -all / 2; }
+    rest.forEach((id, i) => {
+      const h = heightOf(id);
+      if (spine && i % 2 === 0) { box[id] = { x, y: up - h, w: W, h, c }; up -= h + GAP_Y; }
+      else { box[id] = { x, y: down, w: W, h, c }; down += h + GAP_Y; }
+    });
+  });
+  // No step inside the box of a loop it is not part of, and no step on another.
+  for (let pass = 0; pass < 12; pass++) {
+    let moved = false;
+    for (const f of frames(box)) for (const id of ids) {
+      const b = box[id];
+      if (flow.loops[f.id].steps.includes(id) || b.x >= f.x + f.w + 16 || b.x + b.w <= f.x - 16 || b.y >= f.y + f.h + 16 || b.y + b.h <= f.y - 16) continue;
+      b.y = b.y + b.h / 2 < f.y + f.h / 2 ? f.y - 24 - b.h : f.y + f.h + 24;
+      moved = true;
+    }
+    for (const members of columns) {
+      const col = (members ?? []).map((id) => box[id]).sort((a, b) => a.y - b.y);
+      for (let i = 0; i + 1 < col.length; i++) if (col[i].y + col[i].h + 30 > col[i + 1].y && col[i + 1].y + col[i + 1].h / 2 >= 0) { col[i + 1].y = col[i].y + col[i].h + 30; moved = true; }
+      for (let i = col.length - 2; i >= 0; i--) if (col[i].y + col[i].h + 30 > col[i + 1].y) { col[i].y = col[i + 1].y - 30 - col[i].h; moved = true; }
+    }
+    if (!moved) break;
+  }
+  const top = Math.min(0, ...Object.values(box).map((b) => b.y)) - 60;
+  const at = {};
+  for (const id of ids) at[id] = [box[id].x, Math.round(box[id].y - top)];
+  at.end = [Math.round(columns.length * (W + GAP_X) + 20), Math.round(-top)];
+  return at;
+}
+
+function geometry() {
+  const auto = tidy();
+  const spot = (id) => flow.layout?.[id] ?? auto[id];
+  const box = {};
+  for (const id of tops()) { const [x, y] = spot(id); box[id] = { x, y, w: W, h: heightOf(id) }; }
+  // The end, until the user moves it, stays to the right of the last step.
+  const all = Object.values(box);
+  const [ex, ey] = flow.layout?.end ?? (flow.layout && all.length ? [Math.max(...all.map((b) => b.x + b.w)) + 90, Math.round(all.reduce((sum, b) => sum + b.y + b.h / 2, 0) / all.length)] : auto.end);
+  return { box, end: { x: ex, y: ey }, loops: frames(box) };
+}
+
+let lanes = { top: null, bottom: null };   // how far above and below the steps the arrows run
+
+/**
+ * The way each arrow takes. An arrow to a step further right, with nothing in between, is a curve.
+ * Every other arrow runs in a lane of its own above or below the steps. The arrows that reach the same
+ * step come in at different heights and turn at different distances from it, so none hides another.
+ */
+function routes(wires, box, end, loops) {
+  const rect = (to) => (to === "end" ? { x: end.x - 13, y: end.y - 13, w: 26, h: 26 } : box[to]);
+  for (const w of wires) {
+    const t = rect(w.to);
+    w.tx = t.x; w.tcy = t.y + t.h / 2; w.th = t.h;
+    const forward = w.tx >= w.sx + 44;
+    const lo = Math.min(w.sy, w.tcy) - 10, hi = Math.max(w.sy, w.tcy) + 10;
+    const blocked = forward && Object.entries(box).some(([id, b]) => id !== w.from && id !== w.to && b.x < w.tx - 1 && b.x + b.w > w.sx + 1 && b.y < hi && b.y + b.h > lo);
+    w.lane = !forward || blocked;
+    if (!w.lane) continue;
+    w.a = Math.min(w.sx + 20, w.tx - 20) - 14; w.z = Math.max(w.sx + 20, w.tx - 20) + 14;
+    const over = [...Object.values(box), ...loops].filter((b) => b.x < w.z && b.x + b.w > w.a);
+    const top = Math.min(w.sy, w.tcy, ...over.map((b) => b.y)) - 26, bottom = Math.max(w.sy, w.tcy, ...over.map((b) => b.y + b.h)) + 26;
+    const up = Math.abs(w.sy - top) + Math.abs(w.tcy - top), down = Math.abs(w.sy - bottom) + Math.abs(w.tcy - bottom);
+    w.side = (forward ? up <= down : up < down - 40) ? "top" : "bottom";
+    w.y = w.side === "top" ? top : bottom;
+  }
+  for (const side of ["top", "bottom"]) {
+    const placed = [];
+    for (const w of wires.filter((w) => w.lane && w.side === side).sort((p, q) => p.z - p.a - (q.z - q.a))) {
+      for (let again = true; again;) {
+        again = false;
+        for (const p of placed) if (p.a < w.z && p.z > w.a && Math.abs(p.y - w.y) < 17) { w.y = side === "top" ? p.y - 18 : p.y + 18; again = true; }
+      }
+      placed.push(w);
+    }
+  }
+  const deep = (w) => Math.abs(w.y - w.tcy);
+  const by = (key) => { const sets = {}; for (const w of wires) (sets[w[key]] ??= []).push(w); return Object.values(sets); };
+  for (const set of by("to")) {
+    const above = set.filter((w) => w.lane && w.side === "top").sort((p, q) => deep(p) - deep(q));
+    const below = set.filter((w) => w.lane && w.side === "bottom").sort((p, q) => deep(p) - deep(q));
+    const straight = set.filter((w) => !w.lane).sort((p, q) => p.sy - q.sy);
+    const order = [...above, ...straight, ...below.slice().reverse()];
+    const gap = order.length > 1 ? Math.min(16, Math.max(0, set[0].th - 20) / (order.length - 1)) : 0;
+    order.forEach((w, i) => { w.ty = w.tcy + (i - (order.length - 1) / 2) * gap; });
+    above.forEach((w, k) => { w.x2 = w.tx - 20 - k * 12; });
+    below.forEach((w, k) => { w.x2 = w.tx - 20 - k * 12; });
+  }
+  for (const set of by("src")) for (const side of ["top", "bottom"]) set.filter((w) => w.lane && w.side === side).sort((p, q) => deep(p) - deep(q)).forEach((w, k) => { w.x1 = w.sx + 20 + k * 12; });
+  const ys = (side) => wires.filter((w) => w.lane && w.side === side).map((w) => w.y);
+  lanes = { top: ys("top").length ? Math.min(...ys("top")) : null, bottom: ys("bottom").length ? Math.max(...ys("bottom")) : null };
+}
+
+// ---------------------------------------------------------------- drawing
+
+const ink = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+/** The flow as React Flow's nodes and edges: steps, loops as boxes behind them, the end, one edge per way out. */
+function build() {
+  if (!flow) return { nodes: [], edges: [] };
+  const design = mode === "design";
+  const { box, end, loops } = geometry();
+  const state = server?.state;
+  const taken = new Set(design ? [] : (state?.runs ?? []).map((r) => `${r.step}>${r.to}`));
+  const colors = { go: ink("--arrow"), repeat: ink("--loop"), taken: ink("--done"), picked: ink("--agent") };
+  const head = (color) => ({ type: MarkerType.ArrowClosed, color, width: 16, height: 16 });
+  const sized = (w, h) => ({ width: w, height: h, measured: { width: w, height: h } });
+  const nodes = [], edges = [];
+  const wires = [];
+
+  const out = (id) => hidden.has(`s:${id}`);
+  for (const loop of loops) {
+    const own = flow.loops[loop.id];
+    if (hidden.has(`l:${loop.id}`)) continue;
+    nodes.push({ id: `loop:${loop.id}`, type: "loop", position: { x: loop.x, y: loop.y }, ...sized(loop.w, loop.h), zIndex: -1 - loop.size, draggable: design, dragHandle: ".loop-label", style: { pointerEvents: "none" }, data: { v: drawn } });
+    const to = own.then === "end" || box[own.then] ? own.then : null;
+    if (!to) continue;
+    const mine = pickedEdge?.loop === loop.id;
+    if (out(to)) continue;
+    edges.push({ id: `loop:${loop.id}>then`, source: `loop:${loop.id}`, sourceHandle: "then", target: to, targetHandle: "in", type: "wire", className: `limit${mine ? " picked" : ""}`, label: `after ${own.rounds} round${own.rounds === 1 ? "" : "s"}`, labelBgPadding: [5, 3], labelBgBorderRadius: 4, markerEnd: head(mine ? colors.picked : colors.repeat), reconnectable: design ? "target" : false, interactionWidth: 18, data: { loop: loop.id, wire: wires[wires.push({ src: `loop:${loop.id}`, from: null, to, sx: loop.x + loop.w, sy: loop.y + loop.h - 18 }) - 1] } });
+  }
+
+  for (const id of tops()) {
+    const b = box[id];
+    if (out(id)) continue;
+    nodes.push({ id, type: "step", position: { x: b.x, y: b.y }, ...sized(b.w, b.h), draggable: design, data: { v: drawn } });
+    const outcomes = Object.entries(flow.steps[id].outcomes ?? {});
+    for (const [outcome, to] of outcomes) {
+      if (to !== "end" && !box[to]) continue;
+      if (out(to) || hidden.has(`e:${id}>${outcome}`)) continue;
+      const repeat = to !== "end" && repeated(id, to);
+      const went = taken.has(`${id}>${to}`);
+      const mine = pickedEdge?.from === id && pickedEdge.outcome === outcome;
+      edges.push({ id: `${id}>${outcome}`, source: id, sourceHandle: `o:${outcome}`, target: to, targetHandle: "in", type: "wire", className: `${repeat ? "repeat" : ""}${went ? " taken" : ""}${mine ? " picked" : ""}${born.has(`e:${id}>${outcome}`) ? " born" : ""}`, label: outcomes.length === 1 && outcome === "done" ? undefined : outcome, labelBgPadding: [5, 3], labelBgBorderRadius: 4, markerEnd: head(mine ? colors.picked : went ? colors.taken : repeat ? colors.repeat : colors.go), reconnectable: design ? "target" : false, interactionWidth: 18, data: { from: id, outcome, wire: wires[wires.push({ src: id, from: id, to, sx: b.x + b.w, sy: b.y + (b.h * (outcomes.findIndex(([name]) => name === outcome) + 1)) / (outcomes.length + 1) }) - 1] } });
+    }
+  }
+  notes.forEach((note, i) => nodes.push({ id: `note:${i}`, type: "note", position: { x: note.at[0] - 11, y: note.at[1] - 11 }, ...sized(22, 22), zIndex: 60, draggable: false, connectable: false, data: { v: drawn } }));
+  nodes.push({ id: "end", type: "end", position: { x: end.x - 13, y: end.y - 13 }, ...sized(26, 26), draggable: design, data: { v: drawn } });
+  routes(wires, box, end, loops);
+  return { nodes, edges };
+}
+
+let drawn = 0;
+function draw() {
+  drawn++;
+  paint?.();
+  const design = mode === "design";
+  $("stage").classList.toggle("design", design);
+  const none = !flow || tops().length === 0;
+  $("empty").hidden = !none;
+  if (none && server?.design && !server.design.ready && !dirty) $("empty").innerHTML = "<div><b>The agent is about to draw the flow.</b><br>Its steps and arrows appear here as it writes them.</div>";
+  else if (none) $("empty").innerHTML = design ? "<div><b>An empty flow.</b><br>Add its first step from the left.</div>" : "<div>This flow has no steps yet.</div>";
+}
+
+const soon = () => new Promise((done) => setTimeout(done, 60));
+
+/** Shows the whole flow: its steps, its loops, the end, and the arrows that run under the steps. */
+async function fit(duration = 0) {
+  if (!rf) return;
+  await soon();
+  const { box, end, loops } = geometry();
+  const all = [...Object.values(box), ...loops, { x: end.x - 14, y: end.y - 34, w: 28, h: 48 }];
+  const stage = $("stage").getBoundingClientRect();
+  if (all.length <= 1 || stage.width === 0) return rf.setViewport({ x: 60, y: 40, zoom: 1 });
+  const x1 = Math.min(...all.map((b) => b.x)) - 60, y1 = Math.min(...all.map((b) => b.y), (lanes.top ?? Infinity) - 14);
+  const x2 = Math.max(...all.map((b) => b.x + b.w)) + 40, y2 = Math.max(...all.map((b) => b.y + b.h), lanes.bottom ?? -Infinity) + 40;
+  const zoom = Math.min(1.15, Math.max(0.3, Math.min((stage.width - 40) / (x2 - x1), (stage.height - 100) / (y2 - y1))));
+  await rf.setViewport({ zoom, x: (stage.width - (x2 - x1) * zoom) / 2 - x1 * zoom, y: Math.max(30, (stage.height - 60 - (y2 - y1) * zoom) / 2) - y1 * zoom }, duration ? { duration } : undefined);
+}
+
+/**
+ * What the file's flow has that the page's did not, appears one piece after the other, in the order
+ * the flow runs: a step, then the arrows that can now be drawn, then the loops that are whole.
+ */
+function appear(old) {
+  const run = ++staging;
+  hidden = new Set(); born = new Set();
+  if (!old || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const had = (id) => Boolean(old.steps?.[id]);
+  const spots = geometry().box;
+  const order = tops().sort((a, b) => spots[a].x - spots[b].x || spots[a].y - spots[b].y);
+  const fresh = order.filter((id) => !had(id));
+  const arrows = [];
+  for (const id of order) for (const [outcome, to] of Object.entries(flow.steps[id].outcomes ?? {})) if (old.steps?.[id]?.outcomes?.[outcome] !== to) arrows.push({ key: `e:${id}>${outcome}`, from: id, to });
+  const loops = Object.keys(flow.loops).filter((id) => !old.loops?.[id]);
+  if (fresh.length + arrows.length + loops.length === 0) return;
+  // The order: each new step, then every new arrow whose two ends are on the page, then the loops.
+  const plan = [], on = new Set(order.filter(had)), drawn = new Set();
+  const due = () => { for (const a of arrows) if (!drawn.has(a.key) && on.has(a.from) && (a.to === "end" || on.has(a.to))) { drawn.add(a.key); plan.push({ key: a.key, wait: 150 }); } };
+  due();
+  for (const id of fresh) { plan.push({ key: `s:${id}`, wait: 300 }); on.add(id); due(); }
+  for (const a of arrows) if (!drawn.has(a.key)) plan.push({ key: a.key, wait: 150 });
+  for (const id of loops) plan.push({ key: `l:${id}`, wait: 240 });
+  const pace = Math.min(1, 7000 / plan.reduce((sum, item) => sum + item.wait, 0));
+  for (const item of plan) hidden.add(item.key);
+  fit(500);
+  let at = 250;
+  for (const item of plan) {
+    at += item.wait * pace;
+    setTimeout(() => {
+      if (run !== staging) return;
+      hidden.delete(item.key); born.add(item.key); draw();
+      setTimeout(() => { if (run === staging && born.delete(item.key)) draw(); }, 950);
+    }, at);
+  }
+}
+
+/** When the whole flow would be too small to read, shows it at a readable size from the step at work, or from its start. */
+function settle() {
+  if (!rf || rf.getZoom() >= 0.75) return;
+  const { box } = geometry();
+  const from = box[server.state?.current?.step] ?? box[flow.start] ?? Object.values(box)[0];
+  if (!from) return;
+  const stage = $("stage").getBoundingClientRect();
+  const zoom = 0.85;
+  rf.setViewport({ zoom, x: Math.min(60, stage.width * 0.3 - from.x * zoom), y: stage.height * 0.42 - (from.y + from.h / 2) * zoom });
+}
+
+function head() {
+  const design = mode === "design";
+  $("name").textContent = flow.name || server.file;
+  document.title = `${flow.name || "Loop flow"} · flow`;
+  for (const button of $("modes").children) button.classList.toggle("on", button.dataset.mode === mode);
+  $("modes").hidden = server.readOnly;
+  $("edit").hidden = !design;
+  $("palette").hidden = !design;
+  $("legendRun").hidden = design;
+  document.querySelector('[data-tool="tidy"]').hidden = !design;
+  const part = selection();
+  const count = part.steps.length + part.loops.length;
+  $("send").disabled = notes.length === 0 && count === 0 && !part.arrow;
+  $("send").className = notes.length > 0 ? "primary" : "";
+  $("send").textContent = notes.length > 0 ? `Send ${notes.length} note${notes.length === 1 ? "" : "s"} to session` : count === 0 ? (part.arrow ? "Send the arrow to session" : "Send to session") : `Send ${[part.loops.length ? `${part.loops.length} loop${part.loops.length === 1 ? "" : "s"}` : "", part.steps.length ? `${part.steps.length} step${part.steps.length === 1 ? "" : "s"}` : ""].filter(Boolean).join(" + ")} to session`;
+  document.querySelector('[data-tool="area"]').classList.toggle("on", area);
+  $("stage").classList.toggle("area", area);
+  const made = server.design;
+  $("design").hidden = !made;
+  if (made) {
+    const count = made.versions.length;
+    const now = made.versions.find((v) => v.n === made.current);
+    const which = dirty ? "yours" : made.ready ? "ready" : "drawing";
+    $("dstate").className = which;
+    $("dstate").innerHTML = which === "yours" ? "Your changes are not saved yet"
+      : which === "ready" ? `<span class="tick">✓</span><span><b>Ready</b> · version ${made.current}${now?.note ? ` <span class="k">· ${esc(short(now.note, 90))}</span>` : ""}</span>`
+      : `<span class="dot"></span><span>${count === 0 ? "The agent is drawing the flow…" : `<b>Version ${Math.max(0, ...made.versions.map((v) => v.n)) + 1}</b> is being drawn${made.current ? `, from version ${made.current}` : ""}…`}</span>`;
+    const time = (at) => new Date(at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    // The versions, the newest first. One that is being made, by the agent or by you, is listed before it is recorded.
+    const next = Math.max(0, ...made.versions.map((v) => v.n)) + 1;
+    const coming = count === 0 || which === "ready" ? "" : `<option value="" selected>v${next} · ${which === "yours" ? "your changes, not saved yet" : "being drawn…"}</option>`;
+    const list = count === 0 ? "" : `<span class="k">Version</span><select id="vpick" title="Pick a version to go back to it: the session is told">${coming}${made.versions.slice().reverse().map((v) => `<option value="${v.n}"${!coming && v.n === made.current ? " selected" : ""}>v${v.n} · ${esc(short(v.note || (v.by === "you" ? "saved by you" : "by the agent"), 60))} · ${v.by === "you" ? "you" : "agent"}, ${time(v.at)}</option>`).join("")}</select>`;
+    if (list !== shownVersions) { shownVersions = list; $("versions").innerHTML = list; }
+    if (wasReady === false && made.ready && !dirty) { $("design").classList.remove("done"); void $("design").offsetWidth; $("design").classList.add("done"); setTimeout(() => $("design").classList.remove("done"), 1600); }
+    wasReady = made.ready;
+  }
+  $("reload").hidden = !conflict;
+  $("undo").disabled = past.length === 0;
+  $("redo").disabled = future.length === 0;
+  $("save").disabled = !dirty;
+  $("saved").className = dirty ? "dirty" : "";
+  $("saved").textContent = sentNote ? sentNote : !design ? "" : conflict ? "The file changed while you were editing" : dirty ? "Not saved" : server.missing ? "Not saved yet" : `Saved in ${server.file}`;
+
+  const status = $("status");
+  status.className = "";
+  const state = server.state;
+  if (design) status.innerHTML = state && !state.ended ? `<span class="k">A run is under way, at step <code>${esc(state.current.step)}</code>: it follows what you save from its next step on.</span>` : "";
+  else if (problems.errors.length) status.innerHTML = "";
+  else if (!state) status.innerHTML = `<span class="k">Not started. This is the flow as designed.</span>`;
+  else if (state.ended) { status.classList.add("over"); status.innerHTML = `<b>${state.ended.stopped ? "Stopped" : "Finished"}:</b> ${esc(state.ended.reason)}.`; }
+  else {
+    const { step: id, loops = [], n } = state.current;
+    const step = flow.steps[id];
+    const where = loops.map((l) => `round ${l.round} of ${l.of} of loop <code>${esc(l.id)}</code>`).join(", inside ");
+    const about = `<span class="k">(step ${n}, <code>${esc(id)}</code>${where ? `, ${where}` : ""})</span>`;
+    const stages = stagesOf();
+    const trail = stages.length > 0 ? `<span class="stages">${stages.map((name) => (name === step?.stage ? `<b>${esc(name)}</b>` : esc(name))).join(" › ")}</span> ` : "";
+    if (step?.human === true) { status.classList.add("human"); status.innerHTML = `${trail}<b>Waiting for you:</b> ${esc(step.task)} ${about}`; }
+    else status.innerHTML = `${trail}<b>Now:</b> ${step ? esc({ each: `${state.current.branches?.length ?? 0} agents ${step.agent} at work, one for each item of ${step.each}`, command: `the flow runs ${step.command}`, wait: `waiting for ${step.wait}`, agent: `agent ${step.agent} at work`, parallel: `${step.parallel?.length} agents at work at the same time`, skill: `the orchestrator runs the skill ${step.skill}`, flow: `the flow ${step.flow} is running` }[kindOf(step)]) : ""} ${about}`;
+  }
+  $("problems").innerHTML = told();
+}
+
+/** What a step still lacks, in the words of its form. */
+function lacks(id) {
+  const step = flow.steps[id], kind = kindOf(step), out = [];
+  const filled = (value) => typeof value === "string" && value.trim() !== "";
+  const who = { agent: ["agent", "which agent does it"], each: ["agent", "which agent does it"], skill: ["skill", "which skill"], flow: ["flow", "which flow file"], command: ["command", "the command"], wait: ["wait", "the command it waits for"] }[kind];
+  if (who && !filled(step[who[0]])) out.push(who[1]);
+  if (!["parallel", "flow", "command", "wait"].includes(kind) && !filled(step.task)) out.push(kind === "human" ? "the question for you" : "the task");
+  if (!groups()[id] && Object.keys(step.outcomes ?? {}).length === 0) out.push("where the flow goes next");
+  return out;
+}
+
+/**
+ * The problems of the flow, as the page tells them: one line for each step that is not complete yet,
+ * with what it lacks, then what else the check refuses. A line that names a step or a loop leads to it.
+ */
+function told() {
+  if (!flow) return "";
+  const lines = [];
+  for (const [id] of Object.entries(flow.steps)) {
+    const missing = lacks(id);
+    if (missing.length) lines.push(`<div class="todo" data-step="${esc(id)}" title="Show this step"><b>${esc(id)}</b> is not complete yet. It still needs: ${missing.map(esc).join(", ")}.</div>`);
+  }
+  // What the lines above already say, in the words of the file.
+  const said = /^step "[^"]+" (has no "task"|needs exactly one of "next"|needs exactly one of "agent"(?!.*\(it has)|runs one agent for each item)/;
+  const line = (text, kind) => {
+    const names = [...text.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    const step = names.find((n) => flow.steps[n]), loop = /^loops? "/.test(text) ? names.find((n) => flow.loops[n]) : null;
+    const to = loop ? ` data-loop="${esc(loop)}" title="Show this loop"` : step ? ` data-step="${esc(step)}" title="Show this step"` : "";
+    // The words of the file become the words of the page's forms.
+    const plain = { then: "where it goes after the rounds", rounds: "the number of rounds", start: "the first step", verify: "the checks", rules: "the rules", steps: "steps", plan: "a plan file", max: "the most items", stage: "the stage" };
+    const words = esc(text.replace(/^(parallel )?step "([^"]+)"[:,]? /, "").replace(/^loop "([^"]+)":? /, "").replace(/ \(the steps are: [^)]*\)/, "").replace(/, leads to /, " leads to ").replace(/"(then|rounds|start|verify|rules|steps|plan|max|stage)"/g, (all, key) => plain[key]));
+    const name = loop ? `loop ${loop}` : /^(parallel )?step "/.test(text) ? step ?? names[0] : null;
+    return `<div class="${kind}"${to}>${name ? `<b>${esc(name)}</b> ` : ""}${name ? words : words.charAt(0).toUpperCase() + words.slice(1)}</div>`;
+  };
+  for (const e of problems.errors) if (!said.test(e) || !flow.steps[e.match(/^step "([^"]+)"/)?.[1]]) lines.push(line(e, "error"));
+  for (const w of problems.warnings) lines.push(line(w, "warn"));
+  return lines.join("");
+}
+
+$("problems").addEventListener("click", (event) => {
+  const at = event.target.closest("[data-step], [data-loop]");
+  if (!at || !flow) return;
+  const step = at.dataset.step;
+  picked = step ? { type: "step", id: step } : { type: "loop", id: at.dataset.loop };
+  if (mode !== "design" && !step) return;
+  pickedEdge = null; many.clear(); shownResult = null;
+  show();
+  keepInSight(step ? groups()[step] ?? step : flow.loops[at.dataset.loop]?.steps?.[0]);
+});
+
+// ---------------------------------------------------------------- the side panel
+
+const options = (values, chosen, blank) => (blank === undefined ? "" : `<option value="">${esc(blank)}</option>`) + values.map((v) => `<option value="${esc(v)}"${v === chosen ? " selected" : ""}>${esc(v)}</option>`).join("");
+const targets = (chosen) => options([...tops(), "end"], chosen, "choose…");
+
+function side() {
+  const el = $("side");
+  if (mode === "run") return sideRun(el);
+  if (picked?.type === "loop" && flow.loops[picked.id]) return sideLoop(el, picked.id);
+  if (picked?.type === "step" && flow.steps[picked.id]) return sideStep(el, picked.id);
+  el.innerHTML = `<section><h2>The flow</h2>
+    <label>Name</label><input data-f="name" value="${esc(flow.name ?? "")}">
+    <label>Goal: what the whole work is for. Every agent is told.</label><textarea data-f="goal">${esc(flow.goal ?? "")}</textarea>
+    <label>Rules: one per line. Every agent is told and keeps them.</label><textarea data-f="rules" placeholder="Every new feature is tried in the browser before it passes">${esc((Array.isArray(flow.rules) ? flow.rules : flow.rules ? [flow.rules] : []).join("\n"))}</textarea>
+    <label>Checks for every agent that works in a worktree: commands that must pass, one per line</label><textarea data-f="flowverify" spellcheck="false" placeholder="npm test -- --coverage" style="min-height: 46px; font-family: ui-monospace, monospace; font-size: 12.5px">${esc((Array.isArray(flow.verify) ? flow.verify : flow.verify ? [flow.verify] : []).join("\n"))}</textarea>
+    <label>Command that tells you the flow waits for you (optional)</label><input data-f="notify" value="${esc(flow.notify ?? "")}" spellcheck="false" placeholder="notify-send &quot;$FLOW_NAME&quot; &quot;$FLOW_QUESTION&quot;">
+    <label>First step</label><select data-f="start">${options(tops(), flow.start, "choose…")}</select>
+    <p class="k" style="margin-top: 12px">Click a step or a loop to change it. The file is <code>${esc(server.file)}</code>.</p></section>`;
+}
+
+function sideStep(el, id) {
+  const step = flow.steps[id], kind = kindOf(step), group = groups()[id];
+  const outcomes = Object.entries(step.outcomes ?? {});
+  const others = Object.keys(flow.steps).filter((s) => s !== id);
+  let html = `<section><h2>${group ? `Branch of ${esc(group)}` : "Step"}</h2>
+    <label>Id</label><input data-f="id" value="${esc(id)}" spellcheck="false">`;
+  if (kind !== "parallel") {
+    html += group ? "" : `<label>Done by</label><select data-f="kind">${[["agent", "An agent"], ["human", "You: the flow stops and asks"], ["each", "One agent for each item of a list"], ["command", "A command, run by the flow"], ["wait", "Nothing: the flow waits for something"], ["skill", "A skill, run by the orchestrator"], ["flow", "Another flow"]].map(([v, t]) => `<option value="${v}"${v === kind ? " selected" : ""}>${t}</option>`).join("")}</select>`;
+    if (kind === "agent") html += `<label>${step.run ? "Agent" : "Subagent type"}</label><input data-f="agent" list="agents" value="${esc(step.agent ?? "")}" spellcheck="false">${step.run ? runFields(step) : `<label>Model (empty: the agent's own)</label><input data-f="model" value="${esc(step.model ?? "")}" spellcheck="false">`}<div class="checks" style="margin-top: 8px"><label title="The agent gets its own copy of the repository and its own branch. When the step is done its commits are merged into the run's branch, never into yours."><input type="checkbox" data-f="worktree"${step.worktree === true ? " checked" : ""}><span>Works in its own git worktree</span></label></div>`;
+    if (kind === "skill") html += `<label>Skill</label><input data-f="skill" list="skills" value="${esc(step.skill ?? "")}" spellcheck="false"><label>Plan file, for loop-engineering: the outcome is then read from its loop (<code>passed</code> or <code>open</code>)</label><input data-f="plan" value="${esc(step.plan ?? "")}" placeholder="plans/my-plan.md" spellcheck="false">`;
+    if (kind === "each") html += `<label>The list comes from the result of</label><select data-f="each"><option value="">choose a step</option>${others.filter((s) => !groups()[s]).map((s) => `<option value="${esc(s)}"${s === step.each ? " selected" : ""}>${esc(s)}</option>`).join("")}</select><label>${step.run ? "Agent" : "Subagent type"}</label><input data-f="agent" list="agents" value="${esc(step.agent ?? "")}" spellcheck="false">${step.run ? runFields(step) : `<label>Model (empty: the agent's own)</label><input data-f="model" value="${esc(step.model ?? "")}" spellcheck="false">`}<label>At most how many items</label><input data-f="max" type="number" min="1" value="${esc(step.max ?? "")}" placeholder="10"><div class="checks" style="margin-top: 8px"><label><input type="checkbox" data-f="worktree"${step.worktree === true ? " checked" : ""}><span>Each works in its own git worktree</span></label></div>`;
+    if (kind === "command") html += `<label>Command. With the outcomes <code>pass</code> and <code>fail</code> the flow branches; with one way out it goes on only when the command succeeds.</label><input data-f="command" value="${esc(step.command ?? "")}" placeholder="npm test" spellcheck="false"><label>At most how many minutes</label><input data-f="timeout" type="number" min="1" value="${esc(step.timeout ?? "")}" placeholder="15">`;
+    if (kind === "wait") html += `<label>Ready when this command succeeds. Outcomes: <code>ready</code>, <code>timeout</code>.</label><input data-f="wait" value="${esc(step.wait ?? "")}" placeholder="gh pr checks --required" spellcheck="false"><label>Check every how many minutes</label><input data-f="every" type="number" min="1" value="${esc(step.every ?? "")}" placeholder="2"><label>Give up after how many minutes</label><input data-f="timeout" type="number" min="1" value="${esc(step.timeout ?? "")}" placeholder="60">`;
+    if (kind === "flow") html += `<label>Flow file. Its last step's outcome is this step's outcome.</label><input data-f="flow" value="${esc(step.flow ?? "")}" placeholder="flows/other.md" spellcheck="false">`;
+    if (!["flow", "command", "wait"].includes(kind)) html += `<label>${kind === "human" ? "Question for you" : kind === "each" ? "Task for one item: {item} becomes the item" : "Task: for someone who knows nothing else"}</label><textarea data-f="task">${esc(step.task ?? "")}</textarea>`;
+  } else {
+    html += `<label>Agents that work at the same time</label>${step.parallel.map((b) => `<div class="row"><button data-a="pick" data-id="${esc(b)}" style="flex: 1; text-align: left"><span class="mono">${esc(b)}</span> <span class="k">${esc(short(flow.steps[b] ? who(flow.steps[b]) : "", 18))}</span></button><button data-a="bdel" data-id="${esc(b)}" title="Remove this agent">×</button></div>`).join("")}<button data-a="badd">Add an agent</button>`;
+  }
+  const voteField = `<label>With several outcomes, which one wins</label><select data-f="vote">${[["worst", "The first one listed that any agent wrote"], ["majority", "The one most agents wrote (a tie: split)"], ["unanimous", "Theirs when all agree (otherwise: split)"]].map(([v, t]) => `<option value="${v}"${v === (step.vote ?? "worst") ? " selected" : ""}>${t}</option>`).join("")}</select>`;
+  if (kind === "parallel" || kind === "each") html += voteField;
+  if (!group) html += `<label>Stage (a name for a group of steps, shown while the flow runs)</label><input data-f="stage" list="stages" value="${esc(step.stage ?? "")}" spellcheck="false"><datalist id="stages">${stagesOf().map((name) => `<option value="${esc(name)}">`).join("")}</datalist>`;
+  if (!["human", "flow", "command", "wait"].includes(kind)) html += `<label>Checks: commands that must pass before the flow goes on, one per line</label><textarea data-f="verify" spellcheck="false" placeholder="npm test" style="min-height: 46px; font-family: ui-monospace, monospace; font-size: 12.5px">${esc((Array.isArray(step.verify) ? step.verify : step.verify ? [step.verify] : []).join("\n"))}</textarea>`;
+  if (!group) {
+    html += `<label>Where the flow goes next${kind === "parallel" ? ". With several outcomes, the first one listed that any agent wrote wins." : ""}</label>`;
+    html += outcomes.map(([name, to], i) => `<div class="row"><input data-f="oname" data-i="${i}" value="${esc(name)}" spellcheck="false" title="The outcome's name"><span class="k">→</span><select class="to" data-f="oto" data-i="${i}">${targets(to)}</select><button data-a="odel" data-i="${i}" title="Remove this way out">×</button></div>`).join("");
+    html += `<button data-a="oadd">${outcomes.length === 0 ? "Add where it goes" : "Add an outcome"}</button>`;
+    if (outcomes.length === 1 && outcomes[0][0] === "done") html += `<p class="k" style="margin-top: 8px">One way out: the flow goes on when the step is done. Add an outcome to branch (if / then / else).</p>`;
+  }
+  html += `<label>Also reads the results of</label><div class="checks">${others.length ? others.map((s) => `<label><input type="checkbox" data-f="reads" value="${esc(s)}"${(step.reads ?? []).includes(s) ? " checked" : ""}><span class="mono">${esc(s)}</span></label>`).join("") : '<span class="k">no other step yet</span>'}</div>
+    <p class="k" style="margin-top: 6px">It always gets the result of the step before it and its own last one.</p>
+    <div class="acts">${group || flow.start === id ? "" : `<button data-a="start">Start the flow here</button>`}<button data-a="delete" class="danger">Delete</button></div></section>`;
+  el.innerHTML = html;
+}
+
+function sideLoop(el, id) {
+  const loop = flow.loops[id];
+  el.innerHTML = `<section><h2>Loop</h2>
+    <label>Name</label><input data-f="lid" value="${esc(id)}" spellcheck="false">
+    <label>Rounds at most</label><input data-f="rounds" type="number" min="1" value="${esc(loop.rounds)}">
+    <label>First step: going back to it starts a new round</label><select data-f="first">${options(loop.steps, loop.steps[0])}</select>
+    <label>When the rounds are used up, go to</label><select data-f="then">${options([...tops().filter((s) => !loop.steps.includes(s)), "end"], loop.then, "choose…")}</select>
+    <label>Steps in the loop</label><div class="checks">${tops().map((s) => `<label><input type="checkbox" data-f="member" value="${esc(s)}"${loop.steps.includes(s) ? " checked" : ""}><span class="mono">${esc(s)}</span></label>`).join("")}</div>
+    <p class="k" style="margin-top: 8px">A loop inside another: make a second loop with fewer of these steps.</p>
+    <div class="acts"><button data-a="ldelete" class="danger">Remove the loop</button></div></section>`;
+}
+
+function sideRun(el) {
+  const state = server.state;
+  const id = picked?.type === "step" && flow.steps[picked.id] ? picked.id : null;
+  let html = "";
+  if (id) {
+    const step = flow.steps[id], kind = kindOf(step), group = groups()[id];
+    const times = (state?.runs ?? []).filter((r) => r.step === (group ?? id));
+    const n = shownResult ?? times.at(-1)?.n ?? (state?.current?.step === (group ?? id) ? state.current.n : null);
+    const around = loopsAround(group ?? id);
+    html += `<section><h2>Step ${esc(id)}</h2>
+      <p><span class="k">Done by</span> ${esc({ human: "you", agent: step.run ? `${step.run.harness} pane${step.agent && step.agent !== "default" ? `, ${step.agent}` : ""}${step.run.model ? ` (${step.run.model})` : ""}` : `agent ${step.agent}${step.model ? ` (${step.model})` : ""}`, parallel: `${step.parallel?.length} agents at the same time: ${step.parallel?.join(", ")}`, skill: `the orchestrator, with the skill ${step.skill}${step.plan ? ` on ${step.plan}` : ""}`, flow: `the flow ${step.flow}`, each: `one agent ${step.agent}${step.run ? ` (${step.run.harness} pane${step.run.model ? `, ${step.run.model}` : ""})` : (step.model ? ` (${step.model})` : "")} for each item of ${step.each}, at most ${step.max ?? 10}`, command: `the flow itself: ${step.command}`, wait: `the flow waits for: ${step.wait} (every ${step.every ?? 2} min, at most ${step.timeout ?? 60} min)` }[kind])}${step.stage ? ` <span class="k">· stage</span> ${esc(step.stage)}` : ""}${step.vote && step.vote !== "worst" ? ` <span class="k">· ${esc(step.vote)} vote</span>` : ""}${around.length ? ` <span class="k">· in loop</span> <code>${esc(around.join(" in "))}</code>` : ""}</p>
+      ${step.task ? `<p><span class="k">${kind === "human" ? "Question" : "Task"}</span><br>${esc(step.task)}</p>` : ""}
+      ${group ? "" : `<p><span class="k">Then</span><br>${Object.entries(step.outcomes ?? {}).map(([o, to]) => `<code>${esc(o)}</code> → <code>${esc(to)}</code>`).join("<br>")}</p>`}
+      ${n ? `<p class="k">Result of step ${n}${times.length > 1 ? ` (it ran ${times.length} times)` : ""}</p><pre id="result">…</pre>` : `<p class="k">It has not run yet.</p>`}</section>`;
+    queueMicrotask(async () => {
+      if (!n || !$("result")) return;
+      try {
+        const answer = await fetch(`api/result?n=${n}`);
+        if ($("result")) $("result").textContent = answer.ok ? await answer.text() : "No result written yet.";
+      } catch { if ($("result")) $("result").textContent = "Cannot read the result."; }
+    });
+  }
+  html += `<section style="padding: 12px 14px 6px; border: 0"><h2>What happened</h2></section>`;
+  if (!state) html += `<section class="k">No run yet.</section>`;
+  else {
+    const rows = state.runs.map((r) => `<li data-n="${r.n}" data-step="${esc(r.step)}"><span class="n">${r.n}</span><span><b class="mono">${esc(r.step)}</b>${r.loop ? ` <span class="k">round ${r.round}</span>` : ""}${r.limit ? ` <span class="k">· loop out of rounds</span>` : ""}</span><span class="o">${esc(r.outcome)} → ${esc(r.to)}</span></li>`);
+    if (!state.ended && state.current) rows.push(`<li class="current" data-n="${state.current.n}" data-step="${esc(state.current.step)}"><span class="n">${state.current.n}</span><span><b class="mono">${esc(state.current.step)}</b>${state.current.loop ? ` <span class="k">round ${state.current.round}</span>` : ""}</span><span class="o">${flow.steps[state.current.step]?.human === true ? "waiting for you" : "at work"}</span></li>`);
+    html += `<ol class="history">${rows.reverse().join("")}</ol>`;
+  }
+  el.innerHTML = html;
+}
+
+// ---------------------------------------------------------------- changing the flow
+
+function show(what = {}) {
+  head();
+  draw();
+  if (what.side !== false) side();
+}
+
+/** Moves the view, at the zoom it has, as little as it takes to show a step that is out of sight. */
+function keepInSight(id) {
+  const b = rf && id ? geometry().box[id] : null;
+  if (!b) return;
+  const stage = $("stage").getBoundingClientRect();
+  const { x, y, zoom } = rf.getViewport();
+  const shift = (from, size, room) => (from < 30 ? 30 - from : from + size > room - 30 ? Math.max(room - 30 - from - size, 30 - from) : 0);
+  const dx = shift(b.x * zoom + x, b.w * zoom, stage.width), dy = shift(b.y * zoom + y, b.h * zoom, stage.height - 60);
+  if (dx || dy) rf.setViewport({ x: x + dx, y: y + dy, zoom }, { duration: 200 });
+}
+
+/** Records the flow as it is now, so that Undo comes back to what it was before. */
+function commit() {
+  const now = JSON.stringify(flow);
+  if (kept === now) return;
+  past.push(kept);
+  if (past.length > 200) past.shift();
+  kept = now;
+  future = [];
+  dirty = true;
+  judge();
+}
+
+let judging = null;
+function judge() {
+  clearTimeout(judging);
+  judging = setTimeout(async () => {
+    try {
+      const answer = await fetch("api/check", { method: "POST", headers: { "content-type": "application/json", "x-loop-flow": KEY }, body: JSON.stringify(toFile(flow)) });
+      // The list of problems, when it grows, takes room from the canvas: nothing may go out of sight for that.
+      if (answer.ok) { const { errors, warnings } = await answer.json(); problems = { errors, warnings }; show({ side: false }); }
+    } catch {}
+  }, 200);
+}
+
+function travel(from, to) {
+  if (from.length === 0) return;
+  to.push(kept);
+  kept = from.pop();
+  flow = JSON.parse(kept);
+  dirty = true;
+  if (picked && !(picked.type === "step" ? flow.steps[picked.id] : flow.loops[picked.id])) picked = null;
+  pickedEdge = null;
+  many.clear();
+  judge();
+  show();
+}
+
+async function save() {
+  if (!dirty) return;
+  try {
+    const answer = await fetch("api/save", { method: "POST", headers: { "content-type": "application/json", "x-loop-flow": KEY }, body: JSON.stringify({ flow: toFile(flow), base: server.missing ? null : onDisk }) });
+    if (answer.status === 409) { conflict = true; head(); return; }
+    if (!answer.ok) throw new Error(await answer.text());
+    const { errors, warnings } = await answer.json();
+    problems = { errors, warnings };
+    dirty = false;
+    conflict = false;
+    server.missing = false;
+    onDisk = JSON.stringify(toFile(flow));
+    seen = "";
+    show({ side: false });
+    refresh();
+  } catch (error) {
+    $("saved").textContent = `Could not save: ${error.message}`;
+  }
+}
+
+/** What is picked now: the steps, the loop, the arrow. A loop is sent by its name: the session takes its steps from the flow. */
+function selection() {
+  const steps = new Set(many);
+  // An arrow picked brings its step, or its loop, to the side panel: the note is on the arrow alone.
+  if (picked?.type === "step" && flow?.steps[picked.id] && !pickedEdge) steps.add(picked.id);
+  const loops = picked?.type === "loop" && flow?.loops[picked.id] && !pickedEdge ? [picked.id] : [];
+  return { steps: [...steps], loops, arrow: pickedEdge ? clone(pickedEdge) : null };
+}
+
+const aboutOf = (part) => [part.loops.map((l) => `loop ${l}`).join(", "), part.steps.join(", "), part.arrow ? (part.arrow.loop ? `the way out of loop ${part.arrow.loop}` : `the arrow ${part.arrow.from} → ${part.arrow.outcome}`) : ""].filter(Boolean).join("; ") || "the whole flow";
+
+function keepNotes() {
+  try { localStorage.setItem(`loop-flow-notes:${server.path}`, JSON.stringify(notes)); } catch {}
+}
+
+/** The note box next to a point of the page: a small button first, the words when it is opened. `edit` is the note to change. */
+function noteAt(clientX, clientY, edit = null, open = false) {
+  const words = composer?.open && composer.edit === null && edit === null ? $("noteText").value : edit === null ? "" : notes[edit].text;
+  const flowAt = rf.screenToFlowPosition({ x: clientX, y: clientY });
+  composer = { cx: clientX, cy: clientY, at: [Math.round(flowAt.x), Math.round(flowAt.y)], edit, open: open || Boolean(composer?.open && composer.edit === null && edit === null) };
+  $("noteText").value = words;
+  noteBox();
+  if (open) $("noteText").focus();
+}
+
+function noteBox() {
+  const el = $("note");
+  el.hidden = !composer;
+  if (composer) {
+    $("noteOpen").hidden = composer.open;
+    $("noteForm").hidden = !composer.open;
+    $("noteAbout").textContent = `Note on ${aboutOf(composer.edit === null ? selection() : notes[composer.edit])}`;
+    $("noteAdd").textContent = composer.edit === null ? "Add note" : "Update";
+    $("noteDel").hidden = composer.edit === null;
+    const base = $("stage").getBoundingClientRect();
+    el.style.left = `${Math.max(8, Math.min(composer.cx - base.left + 12, base.width - (composer.open ? 292 : 130)))}px`;
+    el.style.top = `${Math.max(8, Math.min(composer.cy - base.top + 12, base.height - (composer.open ? 170 : 44)))}px`;
+  }
+}
+
+function closeNote() {
+  composer = null;
+  noteBox();
+}
+
+/** Keeps the words of the note box as a note on what is picked, or changes the note it was opened on. */
+function addNote() {
+  if (!composer?.open) return;
+  const text = $("noteText").value.trim();
+  if (composer.edit !== null) { if (text) notes[composer.edit].text = text; else notes.splice(composer.edit, 1); }
+  else if (text) notes.push({ text, ...selection(), at: composer.at });
+  else return $("noteText").focus();
+  keepNotes();
+  closeNote();
+  show({ side: false });
+}
+
+function removeNote(i) {
+  notes.splice(i, 1);
+  keepNotes();
+  closeNote();
+  show({ side: false });
+}
+
+/** Saves the flow if it has changes, then leaves your notes (or, with no notes, what is picked) for the session and copies the line that tells it. */
+async function sendToSession() {
+  if (composer?.open && $("noteText").value.trim()) addNote();
+  const part = selection();
+  const list = notes.length > 0 ? notes.map(({ at, ...note }) => note) : part.steps.length + part.loops.length > 0 || part.arrow ? [{ text: "", ...part }] : [];
+  if (list.length === 0) return;
+  const say = (text) => { sentNote = text; head(); clearTimeout(sendToSession.timer); sendToSession.timer = setTimeout(() => { sentNote = ""; head(); }, 8000); };
+  try {
+    if (dirty && !server.readOnly) { commit(); await save(); if (dirty) return; }
+    const answer = await fetch("api/notes", { method: "POST", headers: { "content-type": "application/json", "x-loop-flow": KEY }, body: JSON.stringify({ notes: list }) });
+    if (!answer.ok) throw new Error(await answer.text());
+    const { line } = await answer.json();
+    let copied = false;
+    try { await navigator.clipboard.writeText(line); copied = true; } catch {}
+    notes = [];
+    keepNotes();
+    closeNote();
+    show({ side: false });
+    say(copied ? "Sent. Paste in the session (the line is in the clipboard), add your words, and send." : "Sent. In the session, say: read my notes on the flow.");
+  } catch (error) {
+    say(`Could not send: ${error.message}`);
+  }
+}
+
+function place(id, x, y) {
+  flow.layout ??= {};
+  flow.layout[id] = [Math.round(x), Math.round(y)];
+}
+
+/** Fixes every step where it is drawn now, so that a change moves only what the user moved. */
+function pin() {
+  flow.layout ??= {};
+  for (const [id, b] of Object.entries(geometry().box)) if (!flow.layout[id]) place(id, b.x, b.y);
+}
+
+/** A free place near the middle of what is on screen: a new step never lands on another. */
+function freeSpot() {
+  const stage = $("stage").getBoundingClientRect();
+  const boxes = Object.values(geometry().box);
+  const view = rf?.getViewport() ?? { x: 60, y: 40, zoom: 1 };
+  const x0 = (stage.width / 2 - view.x) / view.zoom - W / 2, y0 = (stage.height / 2 - view.y) / view.zoom - H;
+  for (let column = 0; column < 8; column++) {
+    for (let row = 0; row < 8; row++) {
+      const x = x0 + column * (W + 60), y = y0 + row * (H + 40);
+      if (!boxes.some((b) => x < b.x + b.w + 30 && x + W + 30 > b.x && y < b.y + b.h + 24 && y + H + 24 > b.y)) return [x, y];
+    }
+  }
+  return [x0, y0];
+}
+
+function addStep(kind, at = freeSpot()) {
+  pin();
+  const id = fresh({ agent: "step", human: "ask", parallel: "together", skill: "skill", flow: "flow", each: "each", command: "run", wait: "wait" }[kind]);
+  if (kind === "each") flow.steps[id] = { each: "", agent: "general-purpose", task: "", outcomes: {} };
+  if (kind === "command") flow.steps[id] = { command: "", outcomes: {} };
+  if (kind === "wait") flow.steps[id] = { wait: "", outcomes: {} };
+  if (kind === "agent") flow.steps[id] = { agent: "general-purpose", task: "", outcomes: {} };
+  if (kind === "human") flow.steps[id] = { human: true, task: "", outcomes: {} };
+  if (kind === "skill") flow.steps[id] = { skill: "", task: "", outcomes: {} };
+  if (kind === "flow") flow.steps[id] = { flow: "", outcomes: {} };
+  if (kind === "parallel") {
+    flow.steps[id] = { parallel: [], outcomes: {} };
+    for (let i = 0; i < 2; i++) { const branch = fresh(`${id}-agent`); flow.steps[branch] = { agent: "general-purpose", task: "", outcomes: {} }; flow.steps[id].parallel.push(branch); }
+  }
+  place(id, ...at);
+  if (!flow.steps[flow.start]) flow.start = id;
+  picked = { type: "step", id };
+  many.clear();
+  return id;
+}
+
+function addLoop() {
+  const of = groups();
+  const chosen = [...new Set([...many, ...(picked?.type === "step" ? [of[picked.id] ?? picked.id] : [])])].filter((s) => flow.steps[s] && !of[s]);
+  if (chosen.length === 0) { $("saved").textContent = "Pick the steps to repeat first (shift-click for several), then Loop."; return; }
+  const { box } = geometry();
+  chosen.sort((a, b) => box[a].x - box[b].x || box[a].y - box[b].y);
+  const id = fresh("loop");
+  flow.loops[id] = { steps: chosen, rounds: 3, then: "end" };
+  picked = { type: "loop", id };
+  many.clear();
+  commit();
+  show();
+}
+
+function removeStep(id) {
+  const step = flow.steps[id];
+  if (!step) return;
+  for (const branch of step.parallel ?? []) delete flow.steps[branch];
+  delete flow.steps[id];
+  for (const other of Object.values(flow.steps)) {
+    if (Array.isArray(other.parallel)) other.parallel = other.parallel.filter((b) => b !== id);
+    for (const [name, to] of Object.entries(other.outcomes ?? {})) if (to === id) other.outcomes[name] = "";
+    if (other.reads) other.reads = other.reads.filter((r) => flow.steps[r]);
+  }
+  for (const [name, loop] of Object.entries(flow.loops)) {
+    loop.steps = loop.steps.filter((s) => s !== id);
+    if (loop.then === id) loop.then = "";
+    if (loop.steps.length === 0) delete flow.loops[name];
+  }
+  if (flow.layout) delete flow.layout[id];
+  if (flow.start === id) flow.start = tops()[0] ?? "";
+}
+
+/** Gives a step another id everywhere it is named. */
+function rename(id, to) {
+  flow.steps = Object.fromEntries(Object.entries(flow.steps).map(([key, step]) => [key === id ? to : key, step]));
+  for (const step of Object.values(flow.steps)) {
+    if (Array.isArray(step.parallel)) step.parallel = step.parallel.map((b) => (b === id ? to : b));
+    for (const [name, target] of Object.entries(step.outcomes ?? {})) if (target === id) step.outcomes[name] = to;
+    if (step.each === id) step.each = to;
+    if (step.reads) step.reads = step.reads.map((r) => (r === id ? to : r));
+  }
+  for (const loop of Object.values(flow.loops)) { loop.steps = loop.steps.map((s) => (s === id ? to : s)); if (loop.then === id) loop.then = to; }
+  if (flow.start === id) flow.start = to;
+  if (flow.layout?.[id]) { flow.layout[to] = flow.layout[id]; delete flow.layout[id]; }
+}
+
+/** Points a way out of a step at another step. With no outcome named, it is a new way out. */
+function connect(from, outcome, to) {
+  const step = flow.steps[from];
+  if (outcome === null) {
+    const names = Object.keys(step.outcomes);
+    const base = names.length === 0 ? "done" : names.length === 1 && names[0] === "done" ? "other" : "outcome";
+    let n = 1;
+    outcome = base;
+    while (outcome in step.outcomes) outcome = `${base}-${++n}`;
+  }
+  step.outcomes[outcome] = to;
+}
+
+$("side").addEventListener("input", (event) => {
+  const field = event.target.dataset.f;
+  if (!field || mode !== "design") return;
+  const value = event.target.value;
+  if (picked?.type === "loop") {
+    if (field !== "rounds") return;
+    flow.loops[picked.id].rounds = Number(value);
+  } else if (picked?.type === "step") {
+    const step = flow.steps[picked.id];
+    if (field.startsWith("run.")) {
+      step.run ??= {};
+      if (field === "run.harness") step.run.harness = value.trim();
+      else {
+        const parts = effortOf(step.run), flag = EFFORT_FLAG[step.run.harness];
+        if (field === "run.base") parts.base = value.trim(); else parts.effort = value;
+        if (flag) {
+          if (parts.base) step.run.model = parts.base; else delete step.run.model;
+          const args = (step.run.args ?? []).filter((a, i, all) => a !== flag && all[i - 1] !== flag);
+          if (parts.effort) args.push(flag, parts.effort);
+          if (args.length) step.run.args = args; else delete step.run.args;
+        } else {
+          const model = parts.base ? (parts.effort ? `${parts.base}-${parts.effort}` : parts.base) : "";
+          if (model) step.run.model = model; else delete step.run.model;
+        }
+      }
+    } else if (["agent", "model", "skill", "plan", "flow", "task", "command", "wait"].includes(field)) step[field] = value;
+    else if (field === "stage") { if (value.trim()) step.stage = value.trim(); else delete step.stage; }
+    else if (["max", "every", "timeout"].includes(field)) { if (value !== "" && Number(value) > 0) step[field] = Number(value); else delete step[field]; }
+    else if (field === "verify") {
+      const checks = value.split("\n").map((line) => line.trim()).filter(Boolean);
+      if (checks.length > 0) step.verify = checks; else delete step.verify;
+    }
+    else if (field === "oname") {
+      const entries = Object.entries(step.outcomes), i = Number(event.target.dataset.i);
+      const taken = entries.some(([name], at) => at !== i && name === value);
+      event.target.classList.toggle("bad", taken || !NAME.test(value));
+      if (taken || value === "") return;
+      entries[i][0] = value;
+      step.outcomes = Object.fromEntries(entries);
+    } else return;
+  } else if (field === "name" || field === "goal") flow[field] = value;
+  else if (field === "rules" || field === "flowverify") {
+    const key = field === "rules" ? "rules" : "verify", list = value.split("\n").map((line) => line.trim()).filter(Boolean);
+    if (list.length > 0) flow[key] = list; else delete flow[key];
+  } else if (field === "notify") { if (value.trim()) flow.notify = value; else delete flow.notify; }
+  else return;
+  dirty = true;
+  head();
+  draw();
+});
+
+$("side").addEventListener("change", (event) => {
+  const field = event.target.dataset.f;
+  if (!field || mode !== "design") return;
+  const value = event.target.value;
+  let again = false;
+  if (picked?.type === "loop") {
+    const id = picked.id, loop = flow.loops[id];
+    if (field === "lid" && value !== id) {
+      if (NAME.test(value) && !flow.loops[value] && !flow.steps[value]) { flow.loops = Object.fromEntries(Object.entries(flow.loops).map(([k, l]) => [k === id ? value : k, l])); picked.id = value; }
+      again = true;
+    }
+    if (field === "first") { loop.steps = [value, ...loop.steps.filter((s) => s !== value)]; again = true; }
+    if (field === "then") loop.then = value;
+    if (field === "member") {
+      loop.steps = event.target.checked ? [...loop.steps, value] : loop.steps.filter((s) => s !== value);
+      if (loop.steps.length === 0) { delete flow.loops[id]; picked = null; }
+      again = true;
+    }
+  } else if (picked?.type === "step") {
+    const id = picked.id, step = flow.steps[id];
+    if (field === "id" && value !== id) {
+      if (NAME.test(value) && value !== "end" && !flow.steps[value] && !flow.loops[value]) { rename(id, value); picked.id = value; }
+      again = true;
+    }
+    if (field === "kind") {
+      for (const key of ["agent", "model", "run", "human", "skill", "plan", "flow", "worktree", "each", "command", "wait", "max", "every", "timeout", "vote"]) delete step[key];
+      if (["human", "flow", "command", "wait"].includes(value)) delete step.verify;
+      if (value === "each") { step.each = ""; step.agent = "general-purpose"; }
+      if (value === "command") { step.command = ""; delete step.task; }
+      if (value === "wait") { step.wait = ""; delete step.task; }
+      if (value === "agent") step.agent = "general-purpose";
+      if (value === "human") step.human = true;
+      if (value === "skill") step.skill = "";
+      if (value === "flow") { step.flow = ""; delete step.task; } else if (value !== "command" && value !== "wait") step.task ??= "";
+      again = true;
+    }
+    if (field === "oto") { const entries = Object.entries(step.outcomes); entries[Number(event.target.dataset.i)][1] = value; step.outcomes = Object.fromEntries(entries); }
+    if (field === "each") step.each = value;
+    if (field === "vote") { if (value === "worst") delete step.vote; else step.vote = value; }
+    if (field === "worktree") { if (event.target.checked) step.worktree = true; else delete step.worktree; }
+    if (field === "reads") step.reads = event.target.checked ? [...(step.reads ?? []), value] : (step.reads ?? []).filter((r) => r !== value);
+  } else if (field === "start") flow.start = value;
+  commit();
+  show({ side: again });
+});
+
+$("side").addEventListener("click", (event) => {
+  pickedEdge = null;
+  const row = event.target.closest("ol.history li");
+  if (row) { picked = { type: "step", id: row.dataset.step }; shownResult = Number(row.dataset.n); return show(); }
+  const button = event.target.closest("[data-a]");
+  if (!button) return;
+  const act = button.dataset.a;
+  if (act === "pick") { picked = { type: "step", id: button.dataset.id }; return show(); }
+  if (act === "ldelete") { delete flow.loops[picked.id]; picked = null; }
+  else {
+    const id = picked.id, step = flow.steps[id];
+    if (act === "oadd") connect(id, null, "");
+    if (act === "odel") { const entries = Object.entries(step.outcomes); entries.splice(Number(button.dataset.i), 1); step.outcomes = Object.fromEntries(entries); }
+    if (act === "badd") { const branch = fresh(`${id}-agent`); flow.steps[branch] = { agent: "general-purpose", task: "", outcomes: {} }; step.parallel.push(branch); }
+    if (act === "bdel") { step.parallel = step.parallel.filter((b) => b !== button.dataset.id); delete flow.steps[button.dataset.id]; }
+    if (act === "start") flow.start = id;
+    if (act === "delete") {
+      const group = groups()[id];
+      if (group) { flow.steps[group].parallel = flow.steps[group].parallel.filter((b) => b !== id); delete flow.steps[id]; picked = { type: "step", id: group }; }
+      else { removeStep(id); picked = null; }
+    }
+  }
+  commit();
+  show();
+});
+
+$("palette").addEventListener("click", (event) => {
+  const kind = event.target.closest("[data-add]")?.dataset.add;
+  if (!kind) return;
+  pickedEdge = null;
+  if (kind === "loop") return addLoop();
+  addStep(kind);
+  commit();
+  show();
+  keepInSight(picked?.id);
+});
+
+// ---------------------------------------------------------------- the canvas, drawn by React Flow
+
+const { React, createRoot, XY } = window.LoopFlowLib;
+const { ReactFlow, ReactFlowProvider, Handle, Position, MarkerType, Background, BaseEdge, useReactFlow, useUpdateNodeInternals } = XY;
+const h = React.createElement;
+
+function StepNode({ id }) {
+  const step = flow?.steps[id];
+  if (!step) return null;
+  const design = mode === "design";
+  const kind = kindOf(step);
+  const state = server?.state;
+  const times = design ? [] : (state?.runs ?? []).filter((r) => r.step === id);
+  const here = !design && state && !state.ended && state.current?.step === id;
+  const chosen = (picked?.type === "step" && picked.id === id) || many.has(id);
+  const wrong = design && problems.errors.some((e) => e.includes(`"${id}"`));
+  const outcomes = Object.entries(step.outcomes ?? {});
+  const at = (i) => `${(100 * (i + 1)) / (outcomes.length + 1)}%`;
+  const count = times.length > 0 ? `${times.length}×${outcomes.length > 1 ? ` · ${times.at(-1).outcome}` : ""}` : "";
+  return h("div", { className: `step ${kind}${times.length ? " ran" : ""}${here ? " here" : ""}${chosen ? " picked" : ""}${wrong ? " wrong" : ""}${born.has(`s:${id}`) ? " born" : ""}`, title: step.task || undefined },
+    h(Handle, { type: "target", position: Position.Left, id: "in", className: "in", isConnectableStart: false }),
+    flow.start === id && h("span", { className: "pill start" }, "START"),
+    here && h("span", { className: "pill now" }, "NOW"),
+    h("div", { className: "id" }, id),
+    kind === "parallel" ? h("div", { className: "tag" }, "at the same time") : h("div", { className: "who" }, who(step)),
+    ["skill", "flow", "command", "wait"].includes(kind) && h("span", { className: "tag corner" }, kind),
+    step.stage && h("span", { className: "stage" }, step.stage),
+    count && h("span", { className: "count" }, count),
+    kind === "parallel" && step.parallel.map((branch, i) => {
+      const own = flow.steps[branch];
+      const mine = picked?.type === "step" && picked.id === branch;
+      return h("div", { key: branch, className: `branch${mine ? " picked" : ""}`, style: { top: 48 + i * (BRANCH + 8) }, onClick: (event) => { event.stopPropagation(); pickedEdge = null; picked = { type: "step", id: branch }; many.clear(); shownResult = null; show(); } },
+        h("b", null, branch), h("span", null, own ? who(own) : "missing step"));
+    }),
+    outcomes.map(([name], i) => h(Handle, { key: name, type: "source", position: Position.Right, id: `o:${name}`, className: "out", style: { top: at(i) }, title: `Drag to the step "${name}" leads to` })),
+    outcomes.map(([name, to], i) => {
+      const label = outcomes.length === 1 && name === "done" ? "" : name;
+      const lost = to !== "end" && !(flow.steps[to] && !groups()[to]);
+      return lost && (label || design) ? h("span", { key: `?${name}`, className: "dangling", style: { top: at(i) } }, `${label || "next"} → ?`) : null;
+    }),
+    design && h(Handle, { type: "source", position: Position.Right, id: "new", className: "out add", style: { top: "100%" }, title: `Drag to a step: a new way out of "${id}"` }, "+"));
+}
+
+function LoopNode({ id }) {
+  const name = id.slice(5);
+  const own = flow?.loops[name];
+  if (!own) return null;
+  const state = server?.state;
+  const round = mode !== "design" && state && !state.ended ? state.current?.loops?.find((l) => l.id === name) : null;
+  const words = round ? `round ${round.round} of ${own.rounds}` : `up to ${own.rounds} round${own.rounds === 1 ? "" : "s"}`;
+  return h("div", { className: `loop${picked?.type === "loop" && picked.id === name ? " picked" : ""}${born.has(`l:${name}`) ? " born" : ""}` },
+    h("span", { className: "loop-label" }, `↻ ${name} · ${words}`),
+    h(Handle, { type: "source", position: Position.Right, id: "then", className: "out then", style: { top: "calc(100% - 18px)" }, title: "Drag to the step the flow goes to when the rounds are used up" }));
+}
+
+function EndNode() {
+  const state = server?.state;
+  const over = mode !== "design" && state?.ended && !state.ended.stopped;
+  return h("div", { className: `end${over ? " here" : ""}` }, h(Handle, { type: "target", position: Position.Left, id: "in", className: "in", isConnectableStart: false }), h("i"), h("span", null, "end"));
+}
+
+/** A line through the points, with its corners rounded. */
+function cornered(points, r = 10) {
+  let path = `M${points[0][0]},${points[0][1]}`;
+  for (let i = 1; i + 1 < points.length; i++) {
+    const [px, py] = points[i - 1], [x, y] = points[i], [nx, ny] = points[i + 1];
+    const before = Math.hypot(x - px, y - py), after = Math.hypot(nx - x, ny - y);
+    const c = Math.min(r, before / 2, after / 2);
+    if (c < 1) { path += ` L${x},${y}`; continue; }
+    path += ` L${x + ((px - x) / before) * c},${y + ((py - y) / before) * c} Q${x},${y} ${x + ((nx - x) / after) * c},${y + ((ny - y) / after) * c}`;
+  }
+  const last = points.at(-1);
+  return `${path} L${last[0]},${last[1]}`;
+}
+
+/** An arrow, on the way routes() gave it: a curve to the step, or out, along its lane, and in. */
+function WireEdge({ id, sourceX, sourceY, targetX, targetY, markerEnd, label, labelBgPadding, labelBgBorderRadius, interactionWidth, data }) {
+  const w = data.wire ?? {};
+  const common = { id, markerEnd, label, labelBgPadding, labelBgBorderRadius, interactionWidth };
+  if (!w.lane || w.x1 === undefined || w.x2 === undefined) {
+    const [path, labelX, labelY] = XY.getBezierPath({ sourceX, sourceY, sourcePosition: Position.Right, targetX: w.tx ?? targetX, targetY: w.ty ?? targetY, targetPosition: Position.Left });
+    return h(BaseEdge, { ...common, path, labelX, labelY });
+  }
+  const path = cornered([[sourceX, sourceY], [w.x1, sourceY], [w.x1, w.y], [w.x2, w.y], [w.x2, w.ty], [w.tx, w.ty]]);
+  return h(BaseEdge, { ...common, path, labelX: (w.x1 + w.x2) / 2, labelY: w.y });
+}
+
+function NoteNode({ id }) {
+  const i = Number(id.slice(5));
+  return notes[i] ? h("div", { className: "pin", "data-text": notes[i].text }, String(i + 1)) : null;
+}
+
+const nodeTypes = { step: StepNode, loop: LoopNode, end: EndNode, note: NoteNode };
+const isNote = (id) => id.startsWith("note:");
+const edgeTypes = { wire: WireEdge };
+const isLoop = (id) => id.startsWith("loop:");
+
+/** A way out of a step, or of a loop, now leads to another step. */
+function wire(from, handle, to, made = false) {
+  if (isLoop(from)) { flow.loops[from.slice(5)].then = to; picked = { type: "loop", id: from.slice(5) }; }
+  else { connect(from, handle === "new" || !handle ? null : handle.slice(2), to); picked = { type: "step", id: made ? to : from }; }
+  pickedEdge = null;
+  many.clear();
+  commit();
+  show();
+  keepInSight(to);
+}
+
+function moved(changes) {
+  if (mode !== "design") return;
+  let any = false;
+  for (const change of changes) {
+    if (change.type !== "position" || !change.position) continue;
+    if (!moving) { pin(); moving = true; }
+    const { x, y } = change.position;
+    if (change.id === "end") place("end", x + 13, y + 13);
+    else if (isLoop(change.id)) {
+      // A loop's box is where its steps are: dragging it moves them.
+      const { box, loops } = geometry();
+      const was = loops.find((l) => l.id === change.id.slice(5));
+      if (!was) continue;
+      for (const member of flow.loops[was.id].steps) if (box[member]) place(member, box[member].x + x - was.x, box[member].y + y - was.y);
+    } else if (flow.steps[change.id]) place(change.id, x, y);
+    any = true;
+  }
+  if (any) draw();
+}
+
+function Canvas() {
+  const [, again] = React.useState(0);
+  const api = useReactFlow();
+  const measure = useUpdateNodeInternals();
+  React.useEffect(() => {
+    rf = api;
+    paint = () => again((n) => n + 1);
+    return () => { paint = null; };
+  }, [api]);
+  const { nodes, edges } = build();
+  // The dots a step has change with its ways out: React Flow measures them again.
+  const dots = flow ? tops().map((id) => `${id}:${Object.keys(flow.steps[id].outcomes ?? {}).join(",")}`).join("|") + mode : "";
+  React.useEffect(() => { measure(nodes.map((n) => n.id)); }, [dots]);
+  const design = mode === "design";
+  return h(ReactFlow, {
+    nodes, edges, nodeTypes, edgeTypes,
+    className: design ? "design" : "run",
+    nodesDraggable: design, nodesConnectable: design, edgesReconnectable: design,
+    elementsSelectable: false, nodesFocusable: false, edgesFocusable: false, selectNodesOnDrag: false,
+    deleteKeyCode: null, selectionKeyCode: null, multiSelectionKeyCode: null, zoomOnDoubleClick: false,
+    minZoom: 0.25, maxZoom: 2.2, connectionRadius: 34, reconnectRadius: 16, nodeDragThreshold: 3, attributionPosition: "top-right",
+    onNodesChange: moved,
+    onNodeDragStop: () => { if (!moving) return; moving = false; commit(); head(); },
+    onNodeClick: (event, node) => {
+      if (node.id === "end" || isNote(node.id)) return;
+      if (isLoop(node.id)) { if (!design) return; picked = { type: "loop", id: node.id.slice(5) }; many.clear(); }
+      else if (event.shiftKey) {
+        if (picked?.type === "step" && !groups()[picked.id]) many.add(picked.id);
+        many.has(node.id) ? many.delete(node.id) : many.add(node.id);
+        picked = null;
+      } else { picked = { type: "step", id: node.id }; many.clear(); }
+      pickedEdge = null;
+      shownResult = null;
+      show();
+    },
+    onEdgeClick: (event, edge) => {
+      pickedEdge = edge.data.loop ? { loop: edge.data.loop } : { from: edge.data.from, outcome: edge.data.outcome };
+      picked = edge.data.loop ? (design ? { type: "loop", id: edge.data.loop } : null) : { type: "step", id: edge.data.from };
+      many.clear();
+      shownResult = null;
+      show();
+    },
+    onPaneClick: () => {
+      if (Date.now() - areaDone < 400 || (!picked && !pickedEdge && many.size === 0)) return;
+      picked = null; pickedEdge = null; many.clear(); shownResult = null;
+      show();
+    },
+    isValidConnection: (c) => c.source !== c.target && !isLoop(c.target) && !isNote(c.target),
+    onConnectStart: () => $("stage").classList.add("connecting"),
+    onConnect: (c) => wire(c.source, c.sourceHandle, c.target),
+    onConnectEnd: (event, connection) => {
+      $("stage").classList.remove("connecting");
+      const from = connection.fromNode?.id;
+      if (connection.isValid || !from) return; // onConnect has done it
+      // Dropped on a step, anywhere on it: that step. Dropped on the empty canvas: a new step.
+      const point = event.changedTouches?.[0] ?? event;
+      const under = document.elementFromPoint(point.clientX, point.clientY);
+      const over = under?.closest?.(".react-flow__node")?.dataset.id;
+      if (over && over !== from && !isLoop(over) && !isNote(over)) return wire(from, connection.fromHandle?.id, over);
+      if (over || !under?.closest?.(".react-flow__pane")) return;
+      const at = api.screenToFlowPosition({ x: point.clientX, y: point.clientY });
+      wire(from, connection.fromHandle?.id, addStep("agent", [at.x, at.y - H / 2]), true);
+    },
+    onReconnect: (edge, c) => wire(edge.source, edge.sourceHandle, c.target),
+    onMove: (event, viewport) => { $("zoom").textContent = `${Math.round(viewport.zoom * 100)}%`; },
+  }, h(Background, { gap: 22, size: 1.6 }));
+}
+
+createRoot($("canvas")).render(h(ReactFlowProvider, null, h(Canvas)));
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => draw());
+
+$("tools").addEventListener("click", (event) => {
+  const tool = event.target.dataset.tool;
+  if (!tool || !rf) return;
+  if (tool === "fit") return fit();
+  if (tool === "area") { area = !area; return head(); }
+  if (tool === "tidy") { delete flow.layout; commit(); show({ side: false }); return fit(); }
+  tool === "in" ? rf.zoomIn() : rf.zoomOut();
+});
+
+$("modes").addEventListener("click", (event) => {
+  const next = event.target.dataset.mode;
+  if (!next || next === mode) return;
+  if (mode === "design" && dirty) { $("saved").textContent = "Not saved: Save, or Undo your changes, before you leave the design."; return; }
+  mode = next;
+  try { localStorage.setItem("loop-flow-mode", mode); } catch {}
+  many.clear();
+  pickedEdge = null;
+  shownResult = null;
+  show();
+  fit();
+});
+
+$("undo").onclick = () => travel(past, future);
+$("redo").onclick = () => travel(future, past);
+$("save").onclick = save;
+$("send").onclick = sendToSession;
+$("noteOpen").onclick = () => { composer.open = true; noteBox(); $("noteText").focus(); };
+$("noteAdd").onclick = addNote;
+$("noteCancel").onclick = closeNote;
+$("noteDel").onclick = () => removeNote(composer.edit);
+$("noteText").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); addNote(); }
+  if (event.key === "Escape") closeNote();
+  event.stopPropagation();
+});
+// A click that picked something brings the note button next to it; a click on a note's pin opens that note.
+$("stage").addEventListener("click", (event) => {
+  if (!rf || !flow || !event.target.isConnected || event.target.closest("#note, #tools, #legend")) return;
+  const pin = event.target.closest('.react-flow__node[data-id^="note:"]');
+  if (pin) return noteAt(event.clientX, event.clientY, Number(pin.dataset.id.slice(5)), true);
+  if (Date.now() - areaDone < 400) return;
+  const part = selection();
+  if (part.steps.length + part.loops.length === 0 && !part.arrow) return closeNote();
+  noteAt(event.clientX, event.clientY);
+});
+
+// Picking an area: a drag on the empty canvas, with Shift or with "Pick area" on, picks every step it touches.
+{
+  const stage = $("stage"), frame = $("area");
+  const onPane = (event) => (area || event.shiftKey) && rf && flow && event.target.closest?.(".react-flow__pane") && !event.target.closest(".react-flow__node, .react-flow__edge, #tools");
+  let from = null;
+  // React Flow would move the canvas with the same drag.
+  for (const type of ["mousedown", "touchstart"]) stage.addEventListener(type, (event) => { if (onPane(event)) event.stopPropagation(); }, { capture: true, passive: true });
+  stage.addEventListener("pointerdown", (event) => {
+    if (!onPane(event) || event.button > 0) return;
+    event.stopPropagation();
+    from = { x: event.clientX, y: event.clientY, id: event.pointerId };
+    try { stage.setPointerCapture(event.pointerId); } catch {}
+  }, true);
+  const rect = (event) => ({ x: Math.min(from.x, event.clientX), y: Math.min(from.y, event.clientY), w: Math.abs(event.clientX - from.x), h: Math.abs(event.clientY - from.y) });
+  stage.addEventListener("pointermove", (event) => {
+    if (!from || event.pointerId !== from.id) return;
+    const r = rect(event), base = stage.getBoundingClientRect();
+    Object.assign(frame.style, { left: `${r.x - base.left}px`, top: `${r.y - base.top}px`, width: `${r.w}px`, height: `${r.h}px` });
+    frame.hidden = r.w + r.h < 6;
+  });
+  const end = (event) => {
+    if (!from || event.pointerId !== from.id) return;
+    const r = rect(event);
+    from = null;
+    frame.hidden = true;
+    if (event.type === "pointercancel" || r.w + r.h < 6) return;
+    const a = rf.screenToFlowPosition({ x: r.x, y: r.y }), b = rf.screenToFlowPosition({ x: r.x + r.w, y: r.y + r.h });
+    const hit = Object.entries(geometry().box).filter(([, s]) => s.x < b.x && s.x + s.w > a.x && s.y < b.y && s.y + s.h > a.y).map(([id]) => id);
+    if (!event.shiftKey || area) many.clear();
+    if (picked?.type === "step" && event.shiftKey && !groups()[picked.id]) many.add(picked.id);
+    for (const id of hit) many.add(id);
+    areaDone = Date.now();
+    picked = null; pickedEdge = null; shownResult = null;
+    if (area) area = false;
+    show();
+    noteAt(event.clientX, event.clientY);
+  };
+  stage.addEventListener("pointerup", end);
+  stage.addEventListener("pointercancel", end);
+}
+window.addEventListener("keydown", (event) => {
+  if (mode !== "design") return;
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? "");
+  const control = event.ctrlKey || event.metaKey;
+  if (control && event.key.toLowerCase() === "s") { event.preventDefault(); document.activeElement?.blur?.(); commit(); save(); }
+  else if (typing) return;
+  else if (control && event.key.toLowerCase() === "z") { event.preventDefault(); event.shiftKey ? travel(future, past) : travel(past, future); }
+  else if (event.key === "Delete" || event.key === "Backspace") {
+    if (pickedEdge) {
+      // An arrow: the way out stays, with nowhere to go, unless it was the step's only one.
+      if (pickedEdge.loop) { if (flow.loops[pickedEdge.loop]) flow.loops[pickedEdge.loop].then = ""; }
+      else {
+        const outcomes = flow.steps[pickedEdge.from]?.outcomes ?? {};
+        if (Object.keys(outcomes).length === 1 && pickedEdge.outcome === "done") delete outcomes.done;
+        else if (pickedEdge.outcome in outcomes) outcomes[pickedEdge.outcome] = "";
+      }
+      pickedEdge = null; commit(); return show();
+    }
+    if (picked?.type === "loop") delete flow.loops[picked.id];
+    else if (picked?.type === "step" && !groups()[picked.id]) removeStep(picked.id);
+    else if (many.size) for (const id of many) removeStep(id);
+    else return;
+    picked = null; many.clear(); commit(); show();
+  }
+});
+window.addEventListener("beforeunload", (event) => { if (dirty) event.preventDefault(); });
+
+// ---------------------------------------------------------------- following the file and the run
+
+async function refresh() {
+  let next;
+  try { next = await (await fetch("api/flow")).json(); } catch {
+    $("status").innerHTML = `<span class="k">The viewer is not answering: start it again with <code>loop-flow.mjs &lt;flow file&gt; view</code>.</span>`;
+    return;
+  }
+  const first = server === null;
+  const { time, ...rest } = next;
+  const text = JSON.stringify(rest);
+  const changed = text !== seen;
+  seen = text;
+  server = next;
+  $("agents").innerHTML = next.known.agents.map((a) => `<option value="${esc(a)}">`).join("");
+  $("skills").innerHTML = next.known.skills.map((s) => `<option value="${esc(s)}">`).join("");
+  const disk = JSON.stringify(next.flow);
+  conflict = !first && dirty && !next.missing && disk !== onDisk;
+  if (first || (!dirty && disk !== onDisk)) {
+    // The file's flow, when the page holds nothing of its own that is not saved.
+    const old = first ? null : flow;
+    onDisk = disk;
+    flow = fromFile(next.flow ?? { name: next.file.split("/").pop().replace(/\.(md|json)$/, ""), start: "", steps: {} });
+    kept = JSON.stringify(flow);
+    past = []; future = [];
+    if (picked && !(picked.type === "step" ? flow.steps[picked.id] : flow.loops[picked.id])) picked = null;
+    appear(old);
+  }
+  if (!dirty) problems = { errors: next.missing ? [] : next.errors, warnings: next.warnings };
+  if (first) {
+    try { const kept = JSON.parse(localStorage.getItem(`loop-flow-notes:${next.path}`) ?? "[]"); if (Array.isArray(kept)) notes = kept.filter((n) => n && typeof n.text === "string" && Array.isArray(n.steps) && Array.isArray(n.loops) && Array.isArray(n.at)); } catch {}
+    noteBox();
+    let wanted = "run";
+    try { wanted = localStorage.getItem("loop-flow-mode") ?? "run"; } catch {}
+    // A flow that is being designed, and has not run yet, opens in the designer.
+    mode = next.readOnly ? "run" : Object.keys(flow.steps).length === 0 || (next.design && !next.state) ? "design" : wanted;
+  }
+  if (mode === "run" && !picked && many.size === 0 && next.state?.current && flow.steps[next.state.current.step]) picked = { type: "step", id: next.state.current.step };
+  if (first || changed) {
+    const typing = mode === "design" && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? "");
+    show({ side: !typing });
+  }
+  if (!fitted && rf && $("stage").getBoundingClientRect().width > 0) { fitted = true; fit().then(settle); }
+}
+refresh();
+setInterval(refresh, 700);
+
+// A version picked in the page goes back into the file: the session is told at its next message.
+$("versions").addEventListener("change", async (event) => {
+  const n = Number(event.target.value);
+  shownVersions = "";       // whatever happens, the list shows again what is true
+  if (!n || (n === server.design?.current && server.design.ready)) return head();
+  const say = (text) => { sentNote = text; head(); setTimeout(() => { sentNote = ""; head(); }, 6000); };
+  if (dirty) return say("Save or undo your changes first, then pick the version.");
+  try {
+    const answer = await fetch("api/version", { method: "POST", headers: { "content-type": "application/json", "x-loop-flow": KEY }, body: JSON.stringify({ n }) });
+    if (!answer.ok) throw new Error(await answer.text());
+    say(`Back to version ${n}. The session knows at your next message.`);
+    refresh();
+  } catch (error) { say(`Could not go back: ${error.message}`); }
+});
+$("reload").addEventListener("click", () => { dirty = false; conflict = false; onDisk = ""; past = []; future = []; refresh(); });
+</script>
+</body>
+</html>
