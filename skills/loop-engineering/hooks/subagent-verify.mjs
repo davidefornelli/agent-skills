@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// SubagentStop hook (Claude Code) / subagentStop hook (Cursor) for the loop implementers: runs a
-// fast check in the implementer's worktree and, when it fails, keeps the implementer going with
-// the failure as its next instruction. At most MAX_FOLLOWUPS times per subagent, then it lets it
+// SubagentStop hook (Claude Code) / subagentStop hook (Cursor) / PreToolUse hook on send_message
+// (Antigravity) for the loop implementers: runs a fast check in the implementer's worktree and,
+// when it fails, keeps the implementer going with the failure as its next instruction.
+// Antigravity's subagents deliver their report with send_message to their parent: the hook refuses
+// that message, so the orchestrator never reads a report whose check failed. At most MAX_FOLLOWUPS times per subagent, then it lets it
 // stop and logs it. Fails open: any problem of the hook itself lets the subagent stop.
 //
 // The check covers the changes since the package's base ref (committed and not), because
@@ -9,10 +11,11 @@
 //
 // The worktree and base come from the `WORKTREE: <absolute path>` and `BASE: <ref>` lines of the
 // subagent's prompt. Cursor passes the prompt (`task`); Claude Code does not, so it is read from
-// the subagent's transcript (its first message).
+// the subagent's transcript (its first message); Antigravity, from the launch message in the
+// subagent's messages folder.
 // The check, first match wins:
 // 1. the `VERIFY: <command>` lines of the prompt, one command per line (the plan's fast check);
-// 2. the commands in `<worktree>/.claude/verify-fast` or `<worktree>/.cursor/verify-fast`
+// 2. the commands in `<worktree>/.claude/verify-fast`, `.cursor/verify-fast` or `.agents/verify-fast`
 //    (one per line, `#` comments);
 // 3. the project's type check (`npm run typecheck`, or `npx tsc --noEmit` with a tsconfig.json)
 //    and `npx vitest related --run <changed files>` (with vitest), on the files changed since
@@ -20,11 +23,12 @@
 // All the commands together get BUDGET_MS, less than the hook's registered timeout (900 s): a
 // check that runs out of time is logged and the subagent stops.
 // A report starting with `STATUS: BLOCKED` or `STATUS: NEEDS_CONTEXT` is not checked, and neither
-// is a Cursor subagent that ended in error or was aborted.
+// is a Cursor subagent that ended in error or was aborted. In Antigravity only a message to the
+// parent that reports `STATUS: DONE` or `DONE_WITH_CONCERNS` is checked.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { CONFIG_DIR, IMPLEMENTER, log as logTo, pass as letStop, reply, start } from "./common.mjs";
+import { CONFIG_DIR, IMPLEMENTER, antigravityLaunch, log as logTo, pass as letStop, reply, start } from "./common.mjs";
 
 const LOG = "subagent-verify.jsonl";
 const STATE_DIR = join(CONFIG_DIR, "hooks", "state");
@@ -39,6 +43,7 @@ const { input, harness } = start(LOG);
 const log = (entry) => logTo(LOG, { harness, ...entry });
 
 function keepGoing(reason) {
+  if (harness === "antigravity") reply({ decision: "deny", reason });
   reply(harness === "cursor" ? { followup_message: reason } : { decision: "block", reason });
 }
 
@@ -67,7 +72,7 @@ function git(args, cwd) {
 }
 
 function declaredChecks(root) {
-  for (const rel of [".claude/verify-fast", ".cursor/verify-fast"]) {
+  for (const rel of [".claude/verify-fast", ".cursor/verify-fast", ".agents/verify-fast"]) {
     const file = join(root, rel);
     if (existsSync(file)) {
       return readFileSync(file, "utf8")
@@ -119,7 +124,7 @@ function run(command, cwd, timeout) {
 }
 
 // Follow-ups already sent to this subagent. Cursor counts them itself (loop_count); for Claude
-// Code they are kept in a file per subagent.
+// Code and Antigravity they are kept in a file per subagent.
 function followups(id) {
   if (harness === "cursor") return Number(input.loop_count ?? 0);
   try {
@@ -141,21 +146,28 @@ function countFollowup(id, count) {
 
 try {
   const cursor = harness === "cursor";
-  const type = cursor ? input.subagent_type : input.agent_type;
-  const id = (cursor ? (input.subagent_id ?? input.conversation_id) : input.agent_id) ?? "unknown";
+  const agy = harness === "antigravity";
+  // Antigravity: the hook sees every send_message; only an implementer's report to the parent
+  // that launched it is checked.
+  const launch = agy ? antigravityLaunch(input) : null;
+  if (agy && (input.toolCall?.name !== "send_message" || !launch || input.toolCall?.args?.Recipient !== launch.parent)) letStop();
+  const type = agy ? launch.type : cursor ? input.subagent_type : input.agent_type;
+  const id = (agy ? input.conversationId : cursor ? (input.subagent_id ?? input.conversation_id) : input.agent_id) ?? "unknown";
   // The registered matcher already selects the implementers; this covers a harness without it.
   if (type !== undefined && !IMPLEMENTER.test(String(type))) letStop();
   if (cursor && input.status !== "completed") {
     log({ event: "skipped", id, reason: `status ${input.status}` });
     letStop();
   }
-  const report = String((cursor ? input.summary : input.last_assistant_message) ?? "");
+  const report = String((agy ? input.toolCall?.args?.Message : cursor ? input.summary : input.last_assistant_message) ?? "");
   const status = /^\s*STATUS:\s*(\w+)/m.exec(report)?.[1];
   if (status === "BLOCKED" || status === "NEEDS_CONTEXT") {
     log({ event: "skipped", id, reason: `status ${status}` });
     letStop();
   }
-  const prompt = cursor ? String(input.task ?? "") : firstPrompt(input.agent_transcript_path);
+  // A message that is not the report (a question, a progress note) goes through unchecked.
+  if (agy && status !== "DONE" && status !== "DONE_WITH_CONCERNS") letStop();
+  const prompt = agy ? String(launch.prompt ?? "") : cursor ? String(input.task ?? "") : firstPrompt(input.agent_transcript_path);
   const declared = /^\s*WORKTREE:\s*(.+?)\s*$/m.exec(prompt)?.[1];
   const base = /^\s*BASE:\s*(\S+)\s*$/m.exec(prompt)?.[1];
   if (!declared || !existsSync(declared)) {
@@ -193,7 +205,9 @@ try {
         "Last output:",
         result.tail,
         "",
-        "Fix the cause inside the files your package owns, run the check again, commit, then report again starting with the STATUS line.",
+        agy
+          ? "Fix the cause inside the files your package owns, run the check again, commit, then send your report again starting with the STATUS line."
+          : "Fix the cause inside the files your package owns, run the check again, commit, then report again starting with the STATUS line.",
         "If the failure is outside your package or not caused by your change, change nothing else: report STATUS: BLOCKED with this output.",
       ].join("\n"),
     );

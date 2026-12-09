@@ -21,10 +21,10 @@ Rules:
   commit message with the trailer the prompt gives, when it gives one.
 - Check every acceptance criterion of your package yourself before you report.
 
-When you stop, a hook runs the fast check in your worktree on the changes since BASE: the `VERIFY:`
-commands, else the project's `verify-fast` file (in `.claude/` or `.cursor/`), else types and the
-tests related to your changes. If it fails, its output is your next instruction: fix it inside your
-package, or report BLOCKED.
+When you stop (in Antigravity: when you send your report), a hook runs the fast check in your
+worktree on the changes since BASE: the `VERIFY:` commands, else the project's `verify-fast` file
+(in `.claude/`, `.cursor/` or `.agents/`), else types and the tests related to your changes. If it
+fails, its output is your next instruction: fix it inside your package, or report BLOCKED.
 
 Report, briefly, starting with one status line: `STATUS: DONE`, `DONE_WITH_CONCERNS`,
 `NEEDS_CONTEXT` or `BLOCKED`. Then: commits (hash and subject), each acceptance criterion with its
